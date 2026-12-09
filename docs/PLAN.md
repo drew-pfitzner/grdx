@@ -216,7 +216,7 @@ are not published, so they are left out unless needed.
       licence. Check no farm data or paths to the OneDrive survey folder get committed.
 - [x] **7b. Job report.** A table for each section and drain, whole-job totals with import/export,
       a map page, and PDF + CSV output.
-- [ ] **8. Export.** `.ezigrade` writer (round-trip test: our file → EziGrade re-opens it identically),
+- [x] **8. Export.** `.ezigrade` writer (round-trip test: our file → EziGrade re-opens it identically),
       KML, CSV, GeoJSON, LandXML. **Drew test:** load an export onto the controller in the tractor.
 - [ ] **9. Polish + app.** Profile tool, satellite background, undo, saved defaults, build `.app`
       for the Dock.
@@ -303,3 +303,7 @@ WPN copy: table 2 ms; PDF 0.04 s for 3 fields + drain, 0.47 s for a 702 ha secti
 Gotcha (fixed): step 7a's `let PF` clashed with the drain profile's `let PF` in the 2nd script, which killed that whole script (drains, lock/features, report) in the real app. Drain one renamed `PRF`. The older Paddock totals block still leaves drains out; the Job report counts them.
 Files: grdx/report.py (new), app.py (report, report_save, _report_map), ui/app.html, tests/test_report.py. Next: step 8, export.
 
+**Step 8 (2026-12-09).** `grdx/export.py`: `.ezigrade` writer (rewriting EziGrade's own `test design export.ezigrade` gives the **same bytes**, tested), plus CSV, LandXML 1.2 (natural + design TINs), KML (cut/fill squares by class, outlines, drains) and GeoJSON (outlines + drains with report lines, lon/lat via own MGA55 Krüger maths, no pyproj). `Api.export(kinds)` → `<project>/exports/`; UI: ".ezigrade" and "All files" under Job report.
+What goes in: every survey point (natural + design), each section's 5 m grid points, outline points every 2.5 m, drain points every 0.5 m across × 2 m along; Delaunay, triangles over 150 m dropped (like EziGrade). WPN copy, 3 fields + a drain: 38,890 points, 0.7 s, 3 MB. Exported TIN vs our design inside sections: p99 2–6 mm, max 27 mm; near drain banks p99 33 mm.
+Gotchas: sections with an out-of-date design go out as natural (listed in the hint). Fields are named field0, field1… like EziGrade (controller unknown with spaces). A TIN can't hold the vertical step at an outline, so the edge batters over the gap to the next survey point outside. KML has no contours yet. A 585 ha section at 5 m ≈ 230k points / ~20 MB: untested on the controller.
+Not done: the **Drew test** (open the file in EziGrade, then load it on the tractor controller). Files: grdx/export.py (new), app.py (`_job_surface`, `export`, `self.pts`), ui/app.html, tests/test_export.py (6 new, 77 pass). Next: step 9.

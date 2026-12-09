@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,7 @@ from grdx import channel
 from grdx import workflow
 from grdx import pondfix
 from grdx import report
+from grdx import export
 from grdx.surface import inside
 
 UI = Path(__file__).resolve().parent / "ui" / "app.html"
@@ -54,6 +56,7 @@ class Api:
             project.create(name, project.SURVEY_DIR / "WPN Survey.path", root=project.PROJECTS)
         pts = project.load_points(d)
         self.dir, self.surf, self.secs = d, Surface(pts), Sections(d)
+        self.pts = pts
         return pts
 
     def sections(self):
@@ -610,6 +613,81 @@ class Api:
                 import subprocess
                 subprocess.Popen(["open", str(path)])
             return {"ok": True, "path": str(path), "rows": len(rep["rows"])}
+        except Exception as e:
+            return _err(e)
+
+    # ---------- Step 8: export. .ezigrade is the one the controller reads; the rest are extras. ----------
+    def _job_surface(self, max_edge=150.0):
+        """Survey points + each designed section's grid cells + drain cross-section points, natural and
+        design (sections over natural, drains burned in), triangulated like EziGrade."""
+        secs = [s for s in self.secs.all().values() if s.get("design") and not s["design"].get("stale")]
+        skipped = [s["name"] for s in self.secs.all().values() if s.get("design") and s["design"].get("stale")]
+        extra, cells = [], []
+        for s in secs:
+            g, d = plane.rebuild(self.surf, s["coords"], s["design"])
+            extra.append((g.e[g.mask], g.n[g.mask]))
+            extra.append(export.outline_points(s["coords"], g.spacing / 2))
+            cells.append({"g": g, "d": d})
+        drs = []
+        for dr in self.secs.drains().values():
+            try:
+                rec, xs = self._drain_solve(dict(dr), False)
+            except Exception:
+                skipped.append(dr["name"])
+                continue
+            drs.append((rec, xs))
+            o = xs["o"]                                      # every 2nd sample across (0.5 m), every station
+            changed = np.abs(xs["G"] - xs["D"]) > 1e-3
+            sel = changed | np.roll(changed, 1, 1) | np.roll(changed, -1, 1)
+            sel[:, [j for j in range(len(o)) if j % 2]] = False
+            if sel.any():
+                step = float({**channel.PROFILE, **rec.get("profile", {})}["step"])
+                left = channel.stations(rec["path"], step)[3]
+                ii, jj = np.nonzero(sel)
+                extra.append((xs["e"][ii] + o[jj] * left[0][ii], xs["n"][ii] + o[jj] * left[1][ii]))
+        nat, ground = self._ground("natural"), self._ground("design")
+
+        def design(e, n):
+            z = ground(e, n)
+            for rec, xs in drs:
+                z = channel.burn(rec, xs, e, n, z)
+            return z
+        job = export.job_points(self.pts.e, self.pts.n, self.pts.z, extra, nat, design)
+        job["tris"] = export.tin(job["e"], job["n"], max_edge)
+        return job, secs, [r for r, _ in drs], cells, skipped
+
+    def export(self, kinds=("ezigrade",)):
+        """Write the chosen files to <project>/exports/. kinds: ezigrade, csv, landxml, kml, geojson."""
+        try:
+            if not self.secs:
+                raise RuntimeError("Open a project first")
+            import time
+            t0 = time.perf_counter()
+            job, secs, drs, cells, skipped = self._job_surface()
+            if not secs and not drs:
+                raise RuntimeError("Nothing designed yet: solve a section or add a drain first")
+            stamp = datetime.now().strftime("%Y-%m-%d %H%M")
+            base = self.dir / "exports" / f"{self.dir.name} design {stamp}"
+            out = []
+            for k in kinds:
+                if k == "ezigrade":
+                    out.append(export.write_ezigrade(base.with_suffix(".ezigrade"), job, [s["coords"] for s in secs]))
+                elif k == "csv":
+                    out.append(export.write_csv(base.with_suffix(".csv"), job))
+                elif k == "landxml":
+                    out.append(export.write_landxml(base.with_suffix(".xml"), job, self.dir.name))
+                elif k == "geojson":
+                    rows = {r["id"]: r for r in report.build(self.sections()["sections"], list(self.secs.drains().values()))["rows"] if r.get("id")}
+                    out.append(export.write_geojson(base.with_suffix(".geojson"), secs, drs, rows))
+                elif k == "kml":
+                    cl = [{"e": c["g"].e[c["g"].mask], "n": c["g"].n[c["g"].mask],
+                           "dz": (c["g"].z - c["d"])[c["g"].mask], "spacing": c["g"].spacing, "bearing": c["g"].bearing} for c in cells]
+                    out.append(export.write_kml(base.with_suffix(".kml"), secs, drs, cl, self.dir.name))
+                else:
+                    raise ValueError(f"Unknown export {k}")
+            return {"ok": True, "paths": [str(p) for p in out], "points": len(job["e"]), "triangles": len(job["tris"]),
+                    "sections": len(secs), "drains": len(drs), "skipped": skipped,
+                    "seconds": round(time.perf_counter() - t0, 2)}
         except Exception as e:
             return _err(e)
 
