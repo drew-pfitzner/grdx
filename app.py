@@ -181,6 +181,8 @@ class Api:
         widths from a quick 20 m pass first. st["blend_bal"] False = the old way."""
         b = blend.settings(st)
         st = {k: v for k, v in st.items() if k not in ("_blend_m3", "_blend_w")}
+        if isinstance(st.get("blend_bal"), dict):      # a saved design (Re-solve) keeps {"on": …}: off stays off
+            st["blend_bal"] = st["blend_bal"].get("on") is not False
         if not b or st.get("blend_bal", True) is False:
             rec, g, d = plane.solve(self.surf, s["coords"], st)
             if b:
@@ -272,10 +274,12 @@ class Api:
         try:
             s = self.secs.all()[sid]
             saved = s.get("design")
-            if not saved or saved.get("stale"):
+            if not saved:
                 raise ValueError("Solve the section first, then set its blend")
             was = (saved.get("blend_bal") or {}).get("on")
             bal = (was is not False) if bal is None else bool(bal)
+            if saved.get("stale"):                   # outline moved since: the new blend re-solves it
+                return self.design(sid, {**saved, "blend": blend.clean(b), "blend_bal": bal}, commit)
             if (bal or was) and not saved.get("resets") and not s.get("locked"):
                 return self.design(sid, {**saved, "blend": blend.clean(b), "blend_bal": bal}, commit)
             rec = {**saved, "blend": blend.clean(b)}
@@ -548,6 +552,7 @@ class Api:
                 fin, _, drs, _ = self._finished()
                 g.z[g.mask] = fin(g.e[g.mask], g.n[g.mask])
                 channel.carve(g, drs)           # a drain narrower than a cell still lets the water out
+            skipped = self._finished()[3] if on == "design" and self.secs else []
             w = Water(g.z, g.mask, sp, min_depth=float(min_depth))
             lab, ponds = w.ponds()
             segs = w.lines(float(min_catch_ha) * 1e4)
@@ -561,7 +566,7 @@ class Api:
             return {"ok": True, "scope": scope, "on": on, "origin": xy((0, 0)), "bearing": g.bearing, "spacing": sp,
                     "nu": g.nu, "nv": g.nv, "cells": int(g.mask.sum()), "ha": round(g.mask.sum() * sp * sp / 1e4, 1),
                     "wet": wet.tolist(), "depth": [round(float(v), 3) for v in w.depth.ravel()[wet]],
-                    "pid": lab.ravel()[wet].tolist(), "ponds": ponds,
+                    "pid": lab.ravel()[wet].tolist(), "ponds": ponds, "skipped": skipped,
                     "from": [s[0] for s in segs], "to": [s[1] for s in segs], "acc": [round(s[2]) for s in segs]}
         except Exception as e:
             return _err(e)

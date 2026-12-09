@@ -19,6 +19,7 @@
   #stats { bottom:150px; left:12px; display:flex; gap:18px; }
   #stats div span { display:block; color:var(--dim); font-size:11px; }
   #stats div { font-variant-numeric:tabular-nums; }
+  #stats div.old span { color:#f0c050; } #stats div.old button { padding:2px 10px; background:#f0c050; color:#222; border:0; border-radius:5px; font-weight:600; cursor:pointer; }
   #legend { bottom:150px; right:300px; width:230px; }
   #ramp { height:10px; border-radius:5px; margin:6px 0 4px; }
   #legend .row { display:flex; justify-content:space-between; color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; }
@@ -853,9 +854,9 @@ function putBlend(d) {
   $('bBal').checked = !(d && d.blend_bal && d.blend_bal.on === false);
 }
 async function setBlend() {
-  const s = sel(); if (!s || !s.design || s.design.stale) return;
+  const s = sel(); if (!s || !s.design) return;            // out of date: the new blend re-solves it
   const t = performance.now();
-  if ($('bBal').checked && isLP(s.design.method)) { $('dState').className = ''; $('dState').textContent = 'Solving the full grid…'; }
+  if (s.design.stale || ($('bBal').checked && isLP(s.design.method))) { $('dState').className = ''; $('dState').textContent = 'Solving the full grid…'; }
   const r = await pywebview.api.set_blend(s.id, blendFromUI(), true, $('bBal').checked);
   if (!r.ok) { flash(r.msg); return; }
   DZ = r; DZ.sid = s.id; DZ.ms = Math.round(performance.now() - t); DZ.saved = true;
@@ -894,7 +895,7 @@ const slFrom = (r, n) => { $(n).value = +$(r).value >= +$(r).max - 1e-9 ? '' : $
 async function loadDesign(settings = null, commit = false) {
   const s = sel(); if (!s) { DZ = null; renderDesign(); return; }
   if (!settings && !s.design) { DZ = null; renderDesign(); draw(); return; }
-  if (busy && !commit) { queued = settings; return; }        // keep only the latest preview
+  if (busy && !commit) { queued = {settings}; return; }      // keep only the latest (null = reload the saved one)
   const full = settings;                                     // what you asked for (the preview runs it on 20 m)
   if (settings && isLP(settings.method) && !commit)        // live preview on a coarse grid; letting go solves the full grid
     settings = {...settings, spacing: Math.max(20, settings.spacing || 5)};
@@ -904,11 +905,13 @@ async function loadDesign(settings = null, commit = false) {
   const r = await pywebview.api.design(s.id, settings, commit);
   busy = false;
   if (!r.ok) {
-    const fits = r.msg.startsWith('No design fits') && full;
-    if (fits) WHY = {sid: s.id, settings: full, r: null}; else flash(r.msg);
+    // outline moved and the saved limits no longer fit: say so, and stop showing the old outline's design
+    const ask = full || (s.design && s.design.stale ? s.design : null), fits = r.msg.startsWith('No design fits') && ask;
+    if (fits) WHY = {sid: s.id, settings: ask, r: null}; else flash(r.msg);
+    if (!settings && DZ && DZ.sid === s.id) { DZ = null; draw(); }
     renderDesign();
     if (fits) commit ? askWhy() : renderWhy();
-    if (queued) { const q = queued; queued = null; loadDesign(q); }
+    if (queued) { const q = queued.settings; queued = null; loadDesign(q); }
     return;
   }
   WHY = null; renderWhy();
@@ -918,7 +921,7 @@ async function loadDesign(settings = null, commit = false) {
   DZ.cell = new Map(r.idx.map((c, k) => [c, k]));
   if (commit) setSecs(await pywebview.api.sections());
   renderDesign(); draw();
-  if (queued) { const q = queued; queued = null; loadDesign(q); }
+  if (queued) { const q = queued.settings; queued = null; loadDesign(q); }
 }
 function renderDesign() {
   const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
@@ -969,7 +972,7 @@ function renderDesign() {
 function designStats() {
   const el = $('stats');
   if (GH) { ghostStats(); return; }
-  if (!cfOn()) { el.innerHTML = STATS_HTML; return; }
+  if (!cfOn()) { el.innerHTML = oldCell() + STATS_HTML; if ($('sResolve')) $('sResolve').onclick = resolve; return; }
   const d = DZ.design, b = DZ.blend, f = v => Math.round(v).toLocaleString();
   let t = d.stats;
   if (b) {                                  // the blend counts in the section's totals (step 10)
@@ -977,7 +980,7 @@ function designStats() {
     t = {...t, cut_m3: cut, fill_m3: fill, net_m3: cut - fill, ratio: fill ? cut / fill : null, m3_ha: t.ha ? cut / t.ha : 0};
   }
   const cell = (k, v, c) => `<div><span>${k}</span><b style="${c ? 'color:' + c : ''}">${v}</b></div>`;
-  el.innerHTML = cell('Area', `${t.ha.toFixed(2)} ha`) +
+  el.innerHTML = oldCell() + cell('Area', `${t.ha.toFixed(2)} ha`) +
     cell('Cut', f(t.cut_m3) + ' m³', '#ff8a7a') + cell('Fill', f(t.fill_m3) + ' m³', '#7fb0ff') +
     cell('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + cell('Net', (t.net_m3 > 0 ? '+' : '') + f(t.net_m3) + ' m³') +
     balCell(d, t, b, cell, f) +
@@ -986,7 +989,16 @@ function designStats() {
     cell('Per ha', f(t.m3_ha) + ' m³') + cell('Max cut', t.max_cut.toFixed(3) + ' m') + cell('Max fill', t.max_fill.toFixed(3) + ' m') +
     (t.edge_cells ? cell('Past survey', `<span style="color:#f0c050">${t.edge_cells} cells</span>`) : '') +
     (DZ.check?.ok !== undefined ? cell('Drains', DZ.check.ok ? '✓ every cell' : `${f(DZ.check.stuck_m2)} m² don't`, DZ.check.ok ? '#6fd08c' : '#ff6b5a') : '') +
-    (DZ.check ? cell('Ponds', DZ.check.ponds ? `${DZ.check.ponds} · ${f(DZ.check.pond_m3)} m³` : 'none', DZ.check.ponds ? '#7fb0ff' : '') : '');
+    (DZ.check ? cell(DZ.saved ? 'Ponds' : 'Ponds (preview)', DZ.check.ponds ? `${DZ.check.ponds} · ${f(DZ.check.pond_m3)} m³` : 'none', DZ.check.ponds ? '#7fb0ff' : '') : '');
+  if ($('sResolve')) $('sResolve').onclick = resolve;
+}
+// The picked section's outline moved since its design was saved: the finished ground leaves it out until re-solved.
+function oldCell() {
+  const s = sel();
+  if (!s || !s.design || !s.design.stale || (DZ && DZ.sid === s.id && DZ.saved)) return '';
+  const nofit = WHY && WHY.sid === s.id;
+  return `<div class="old"><span>${esc(s.name)} · outline changed${nofit ? ', no design fits' : ''}</span><b>` +
+    (nofit ? 'see Why not? →' : '<button id="sResolve">Re-solve to save</button>') + '</b></div>';
 }
 // Step 16: does section + blend come out at the ratio? (import on top). Same 10 m³ / 0.5 % as the report.
 function balCell(d, t, b, cell, f) {
@@ -1183,7 +1195,8 @@ for (const [r, n] of SL) {
   $(r).oninput = () => { slFrom(r, n); loadDesign(settingsFromUI(m())); };
   $(r).onchange = () => loadDesign(settingsFromUI(m()), true);
 }
-$('bResolve').onclick = () => loadDesign(sel().design, true);
+$('bResolve').onclick = resolve;
+function resolve() { const s = sel(); if (s && s.design) loadDesign(s.design, true); }
 $('bLpReset').onclick = () => {          // every limit back to the start settings, then solve (one event)
   const w = WHY && WHY.sid === selId ? WHY.settings : null;
   const m = w ? w.method : DZ?.design.method, meth = isLP(m) ? m : 'lp';
@@ -1248,7 +1261,8 @@ function renderWater() {
   $('bFlow').classList.toggle('on', wFlow); $('bPond').classList.toggle('on', wPond);
   if (!W) { $('wSum').textContent = ''; $('pondT').innerHTML = ''; return; }
   const P = W.ponds, vol = P.reduce((a, p) => a + p.volume_m3, 0), ha = P.reduce((a, p) => a + p.area_m2, 0) / 1e4;
-  $('wSum').textContent = `${W.ha} ha at ${W.spacing} m · ${P.length} ponds, ${Math.round(vol).toLocaleString()} m³ over ${ha.toFixed(1)} ha · ${W.ms} ms`;
+  $('wSum').textContent = `${W.ha} ha at ${W.spacing} m · ${P.length} ponds, ${Math.round(vol).toLocaleString()} m³ over ${ha.toFixed(1)} ha · ${W.ms} ms` +
+    (W.skipped && W.skipped.length ? ` · ⚠ natural under ${W.skipped.join(', ')} (out of date: re-solve to count it)` : '');
   const show = wMore ? 12 : 5;
   $('pondT').innerHTML = !wPond || !P.length ? '' : '<tr><th>#</th><th>Depth</th><th>Area</th><th>m³</th></tr>' +
     P.slice(0, show).map(p => `<tr class="p ${p.id === pondSel ? 'on' : ''}" data-id="${p.id}"><td>${p.id}</td>
