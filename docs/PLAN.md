@@ -222,6 +222,8 @@ are not published, so they are left out unless needed.
       for the Dock.
 - [x] **9b. Surface view (Drew, 2026-12-09).** ⛰ Surface button: the whole survey filled by height
       from the triangles, with hill-shade, in place of the dots.
+- [x] **9c. Natural / Design / Difference maps (Drew, 2026-12-09).** Three map views; ponds follow the
+      chosen ground and redraw after every change. Surface drawn as the survey's own triangles, not a grid.
 
 ## Answered (Drew, 2026-12-09)
 
@@ -317,3 +319,9 @@ Files: grdx/profile.py, grdx/prefs.py (new), app.py, grdx/project.py (frozen pat
 **Step 9b (2026-12-09).** ⛰ Surface (top bar, remembered in prefs): whole survey as a 3 m north-up raster from the TIN (cells > 30 m from a point left blank), hill-shade lit from the NW, height stretched so the steepest 10 % reads (×34 on WPN). Drawn instead of the dots, 70 % over satellite. Ponds now one smooth picture: aqua (shallow) → blue → violet (60 cm+), bright rim; picked pond warm with an amber rim (`pondImage`). WPN: 1014×894 cells, 0.4 s, 3.5 MB sent once and cached.
 Gotcha: shows natural only, not the design. Not seen in the live app yet (checked with a test render that uses the same colours). Rebuild GRDX.app to get it.
 Pond fix (Drew's test): the grown section and the drain path now stay on surveyed ground (`on_survey`: inside the TIN and ≤ 30 m from a point; all 4 cell corners); an exit off the survey is refused. Files: grdx/surface.py (`relief`), grdx/prefs.py (`surface` flag), app.py (`Api.relief`, selftest), ui/app.html. 80 tests pass.
+
+**Step 9c (2026-12-09).** Top bar Natural | Design | Difference. Design = finished ground (the export TIN: survey + section 5 m points + drains, `Api._finished` cached per event); Difference = cut red / fill blue / grey untouched. All three (and ⛰ Surface) are flat-shaded triangles (`surface.tin_view`, ≤ 80 m edges), painted to an off-screen canvas per view. Ponding/Flow run on the finished ground when on Design/Difference ("Water on design").
+Any saved change (solve, drain, pond fix, undo) → `loadTimeline` hook sees a new event count → map + ponds rebuild. WPN: natural 0.01 s, design 0.13 s, water on design 0.24 s; S1's pond gone (156 → 154).
+Gotchas: on Natural the ponds never change (it's the raw survey). Edge triangles slope past a section outline (same as the .ezigrade). Pond fix still picks ponds on natural. Old 3 m raster `surface.relief` removed.
+Checked in headless Chrome against the real backend (WPN copy): all 3 views, zoom, undo auto-refresh.
+Files: app.py (`_finished`, `relief(view)`, `_pack_tin`, `water(on)`), grdx/surface.py (`tin_view`), ui/app.html, tests/test_mapview.py (3 new, 83 pass).

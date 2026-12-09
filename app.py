@@ -15,7 +15,7 @@ import webview
 from grdx import project
 from grdx.readers import read_any, read_ezigrade
 from grdx.sections import Sections, area_m2
-from grdx.surface import Surface, make_grid, plane_fit, survey_grid, relief
+from grdx.surface import Surface, make_grid, plane_fit, survey_grid, tin_view
 from grdx.water import Water
 from grdx import design as plane
 from grdx.lpgrid import NoAnswer
@@ -309,14 +309,17 @@ class Api:
             return rec["stats"]
         return self._do(run)
 
-    def water(self, scope="survey", spacing=5.0, min_depth=0.02, min_catch_ha=0.5):
-        """Flow lines and ponds on natural, for the whole survey or one section (scope = section id)."""
+    def water(self, scope="survey", spacing=5.0, min_depth=0.02, min_catch_ha=0.5, on="natural"):
+        """Flow lines and ponds for the whole survey or one section (scope = section id), on natural
+        or on the finished ground (on = design: sections and drains in)."""
         try:
             sp = float(spacing)
             if scope == "survey":
                 g = survey_grid(self.surf, sp)
             else:
                 g = make_grid(self.surf, self.secs.all()[scope]["coords"], spacing=sp)
+            if on == "design" and self.secs:
+                g.z[g.mask] = self._finished()[0](g.e[g.mask], g.n[g.mask])
             w = Water(g.z, g.mask, sp, min_depth=float(min_depth))
             lab, ponds = w.ponds()
             segs = w.lines(float(min_catch_ha) * 1e4)
@@ -327,7 +330,7 @@ class Api:
                     p[k] = round(p[k])
                 p["max_depth"], p["level"] = round(p["max_depth"], 3), round(p["level"], 3)
             wet = np.flatnonzero(lab.ravel() > 0)
-            return {"ok": True, "scope": scope, "origin": xy((0, 0)), "bearing": g.bearing, "spacing": sp,
+            return {"ok": True, "scope": scope, "on": on, "origin": xy((0, 0)), "bearing": g.bearing, "spacing": sp,
                     "nu": g.nu, "nv": g.nv, "cells": int(g.mask.sum()), "ha": round(g.mask.sum() * sp * sp / 1e4, 1),
                     "wet": wet.tolist(), "depth": [round(float(v), 3) for v in w.depth.ravel()[wet]],
                     "pid": lab.ravel()[wet].tolist(), "ponds": ponds,
@@ -623,25 +626,43 @@ class Api:
             return _err(e)
 
     # ---------- Step 8: export. .ezigrade is the one the controller reads; the rest are extras. ----------
+    def _finished(self):
+        """The finished ground: natural, each designed section over it, drains cut in.
+        Cached until the next event. Returns (f(E, N) → z, designed sections, [(drain rec, xs)], skipped)."""
+        key = len(self.secs.log.events())
+        if getattr(self, "_fin", None) and self._fin[0] == key:
+            return self._fin[1]
+        secs = [s for s in self.secs.all().values() if s.get("design") and not s["design"].get("stale")]
+        skipped = [s["name"] for s in self.secs.all().values() if s.get("design") and s["design"].get("stale")]
+        drs = []
+        for dr in self.secs.drains().values():
+            try:
+                drs.append(self._drain_solve(dict(dr), False))
+            except Exception:
+                skipped.append(dr["name"])
+        ground = self._ground("design")
+
+        def design(e, n):
+            z = ground(e, n)
+            for rec, xs in drs:
+                z = channel.burn(rec, xs, e, n, z)
+            return z
+        out = (design, secs, drs, skipped)
+        self._fin = (key, out)
+        return out
+
     def _job_surface(self, max_edge=150.0):
         """Survey points + each designed section's grid cells + drain cross-section points, natural and
         design (sections over natural, drains burned in), triangulated like EziGrade."""
-        secs = [s for s in self.secs.all().values() if s.get("design") and not s["design"].get("stale")]
-        skipped = [s["name"] for s in self.secs.all().values() if s.get("design") and s["design"].get("stale")]
+        design, secs, drs, skipped = self._finished()
+        skipped = list(skipped)
         extra, cells = [], []
         for s in secs:
             g, d = plane.rebuild(self.surf, s["coords"], s["design"])
             extra.append((g.e[g.mask], g.n[g.mask]))
             extra.append(export.outline_points(s["coords"], g.spacing / 2))
             cells.append({"g": g, "d": d})
-        drs = []
-        for dr in self.secs.drains().values():
-            try:
-                rec, xs = self._drain_solve(dict(dr), False)
-            except Exception:
-                skipped.append(dr["name"])
-                continue
-            drs.append((rec, xs))
+        for rec, xs in drs:
             o = xs["o"]                                      # every 2nd sample across (0.5 m), every station
             changed = np.abs(xs["G"] - xs["D"]) > 1e-3
             sel = changed | np.roll(changed, 1, 1) | np.roll(changed, -1, 1)
@@ -651,13 +672,7 @@ class Api:
                 left = channel.stations(rec["path"], step)[3]
                 ii, jj = np.nonzero(sel)
                 extra.append((xs["e"][ii] + o[jj] * left[0][ii], xs["n"][ii] + o[jj] * left[1][ii]))
-        nat, ground = self._ground("natural"), self._ground("design")
-
-        def design(e, n):
-            z = ground(e, n)
-            for rec, xs in drs:
-                z = channel.burn(rec, xs, e, n, z)
-            return z
+        nat = self._ground("natural")
         job = export.job_points(self.pts.e, self.pts.n, self.pts.z, extra, nat, design)
         job["tris"] = export.tin(job["e"], job["n"], max_edge)
         return job, secs, [r for r, _ in drs], cells, skipped
@@ -752,24 +767,48 @@ class Api:
         except Exception as e:
             return _err(e)
 
-    def relief(self):
-        """Whole-survey surface + hill-shade for the map's Surface view (natural ground).
-        Sent as base64: height as uint16 mm above z0 (65535 = off the survey), shade as uint8 (100 = flat)."""
+    def relief(self, view="natural", max_edge=80.0):
+        """The map's surface as flat-shaded triangles (step 9c). view: natural (the survey's own TIN),
+        design (the finished ground: the export TIN, survey + section design points + drains) or diff.
+        x, y: float32 m from the survey's south-west corner (the dots' frame); tris: uint32 vertex triples;
+        val: float32 per triangle (mean height, or mean design − natural for diff: + fill, − cut);
+        shade: uint8 per triangle (100 = flat). Natural is kept; design/diff until the next event."""
         try:
             import base64
+            b64 = lambda a: base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+            surf = self.surf or Surface(self.pts)
             if getattr(self, "_relief", None) is None:
-                surf = self.surf or Surface(self.pts)
-                r = relief(surf)
-                z = r["z"]
-                z0 = float(np.nanmin(z))
-                mm = np.where(np.isfinite(z), np.clip(np.round((z - z0) * 1000), 0, 65534), 65535)
-                self._relief = {"ok": True, "spacing": r["spacing"], "nu": r["nu"], "nv": r["nv"],
-                                "exaggeration": r["exaggeration"], "z0": z0,
-                                "z": base64.b64encode(mm.astype("<u2").tobytes()).decode(),
-                                "shade": base64.b64encode(np.round(r["shade"] * 100).astype(np.uint8).tobytes()).decode()}
-            return self._relief
+                xy = surf.xy
+                t = export.trim(xy, surf.tri.simplices, max_edge)
+                tv = tin_view(xy[:, 0], xy[:, 1], surf.z, t)
+                self._relief = {"k": tv["k"], "pack": self._pack_tin(xy[:, 0], xy[:, 1], t, tv["mean"], tv["shade"], b64)}
+            if view == "natural":
+                return self._relief["pack"]
+            if not self.secs:
+                raise RuntimeError("Open a project to see the design")
+            key = (len(self.secs.log.events()), view)
+            if getattr(self, "_relief_d", None) and self._relief_d[0] == key:
+                return self._relief_d[1]
+            job, secs, drs, _, _ = self._job_surface(max_edge)
+            x, y = job["e"] - surf.e0, job["n"] - surf.n0
+            t = job["tris"]
+            tv = tin_view(x, y, job["design"], t, k=self._relief["k"])
+            val = tv["mean"] if view == "design" else (job["design"] - job["z"])[t].mean(axis=1)
+            out = self._pack_tin(x, y, t, val, tv["shade"], b64)
+            out.update(view=view, sections=len(secs), drains=len(drs))
+            if view == "diff":
+                ch = np.abs(val[np.abs(val) > 0.005])
+                out["dz_scale"] = round(float(np.percentile(ch, 98)), 3) if ch.size else 0.1
+            self._relief_d = (key, out)
+            return out
         except Exception as e:
             return _err(e)
+
+    @staticmethod
+    def _pack_tin(x, y, tris, val, shade, b64):
+        return {"ok": True, "view": "natural", "points": len(x), "triangles": len(tris),
+                "x": b64(np.asarray(x, "<f4")), "y": b64(np.asarray(y, "<f4")), "tris": b64(np.asarray(tris, "<u4")),
+                "val": b64(np.asarray(val, "<f4")), "shade": b64(np.round(np.asarray(shade) * 100).astype(np.uint8))}
 
     def sources(self):
         """The default project first, then every readable file in the survey folder."""
@@ -783,7 +822,7 @@ class Api:
     def load(self, sid):
         try:
             kind, _, name = sid.partition(":")
-            self._relief = None
+            self._relief = self._relief_d = self._fin = None
             if kind == "project":
                 return _pack(self._open_project(name))
             self.dir = self.surf = self.secs = None
@@ -814,7 +853,7 @@ def main():
         p = api.profile([[s["e_min"] + 100, s["n_min"] + 100], [s["e_max"] - 100, s["n_max"] - 100]])
         print("satellite fit", f.get("resid_m"), "m · profile", p.get("length"), "m · prefs", sorted(api.prefs()))
         t = time.perf_counter(); rl = api.relief()
-        print("surface", rl["ok"] and f'{rl["nu"]}x{rl["nv"]} at {rl["spacing"]} m', f"{time.perf_counter() - t:.1f} s")
+        print("surface", rl["ok"] and f'{rl["triangles"]:,} triangles', f"{time.perf_counter() - t:.1f} s")
         print("projects at", project.PROJECTS)
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,

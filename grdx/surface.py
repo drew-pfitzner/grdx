@@ -142,32 +142,21 @@ def survey_grid(surf: Surface, spacing: float = 5.0, reach: float = 30.0) -> Gri
     return g
 
 
-def relief(surf: Surface, spacing: float | None = None, reach: float = 30.0, max_cells: int = 1_500_000,
-           azimuth: float = 315.0, altitude: float = 45.0) -> dict:
-    """A north-up raster over the whole survey for the map's Surface view: height from the
-    triangles, plus a hill-shade. Row 0 is south, column 0 is west; x, y are relative to the
-    survey's south-west corner (the same frame the dots use). Cells more than `reach` m from a
-    survey point are NaN. Shade is 1.0 on flat ground, < 1 facing away from the light (north-west),
-    > 1 facing it. The height is stretched so the steeper 10% of the paddock reads clearly."""
-    w, h = surf.xy.max(axis=0)
-    if spacing is None:
-        spacing = max(1.0, float(np.ceil(np.sqrt(w * h / max_cells))))
-    x = np.arange(0.0, w + spacing, spacing)
-    y = np.arange(0.0, h + spacing, spacing)
-    X, Y = np.meshgrid(x, y)
-    d, idx = surf._kd.query(np.column_stack([X.ravel(), Y.ravel()]), distance_upper_bound=reach)
-    near = np.isfinite(d).reshape(X.shape)
-    z = np.full(X.shape, np.nan)
-    z[near] = surf._f(X[near], Y[near])
-    gap = near & np.isnan(z)                       # within reach of a point but outside the triangles
-    z[gap] = surf.z[idx.reshape(X.shape)[gap]]
-    gy, gx = np.gradient(z, spacing)               # rise per metre, north and east
-    slope = np.hypot(gx, gy)
-    s90 = np.nanpercentile(slope, 90) if np.isfinite(slope).any() else 0.0
-    k = np.tan(np.radians(30)) / s90 if s90 > 0 else 1.0
-    a, b = np.radians(azimuth), np.radians(altitude)
-    lx, ly, lz = np.sin(a) * np.cos(b), np.cos(a) * np.cos(b), np.sin(b)
+def tin_view(x, y, z, tris, k: float | None = None, azimuth: float = 315.0, altitude: float = 45.0) -> dict:
+    """Flat-shaded triangles for the map (step 9c): each triangle's mean height and a hill-shade from its
+    own slope, lit from the NW. Shade is 1.0 flat, < 1 facing away from the light, > 1 facing it.
+    k stretches the slope so the steeper 10 % of triangles reads; pass natural's k to the design so they match."""
+    x, y, z = (np.asarray(a, float) for a in (x, y, z))
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    ux, uy, uz = x[b] - x[a], y[b] - y[a], z[b] - z[a]
+    vx, vy, vz = x[c] - x[a], y[c] - y[a], z[c] - z[a]
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    nz = np.where(np.abs(nz) < 1e-9, 1e-9, nz)
+    gx, gy = -nx / nz, -ny / nz                    # rise per metre, east and north
+    if k is None:
+        s90 = float(np.percentile(np.hypot(gx, gy), 90)) if len(tris) else 0.0
+        k = np.tan(np.radians(30)) / s90 if s90 > 0 else 1.0
+    az, al = np.radians(azimuth), np.radians(altitude)
+    lx, ly, lz = np.sin(az) * np.cos(al), np.cos(az) * np.cos(al), np.sin(al)
     shade = (-k * gx * lx - k * gy * ly + lz) / np.sqrt(1 + (k * gx) ** 2 + (k * gy) ** 2) / lz
-    shade = np.where(np.isfinite(shade), np.clip(shade, 0, 2.5), 1.0)
-    return {"spacing": float(spacing), "nu": len(x), "nv": len(y), "z": z, "shade": shade,
-            "exaggeration": round(float(k), 1)}
+    return {"mean": z[tris].mean(axis=1), "shade": np.clip(np.nan_to_num(shade, nan=1.0), 0, 2.5), "k": float(k)}

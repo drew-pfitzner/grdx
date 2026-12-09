@@ -32,6 +32,8 @@
            font:inherit; cursor:pointer; }
   button:hover { background:#2f3941; }
   button.on { background:#f0c050; color:#111; border-color:#f0c050; }
+  .seg { display:inline-flex; } .seg button { border-radius:0; margin-left:-1px; }
+  .seg button:first-child { border-radius:6px 0 0 6px; } .seg button:last-child { border-radius:0 6px 6px 0; }
   button.warn:hover { background:#5a2a22; }
   .row2 { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   #secs { display:flex; flex-direction:column; gap:4px; }
@@ -175,7 +177,9 @@
   <b>GRDX</b>
   <select id="src"></select>
   <button id="bProf" title="Draw a line across the map to see natural and design along it">📈 Profile</button>
-  <button id="bSurf" title="Fill the whole survey with colour by height, with hill-shade so rises and gullies stand out. Natural ground">⛰ Surface</button>
+  <button id="bSurf" title="Fill the survey with its own triangles, coloured by height and hill-shaded so rises and gullies stand out (natural ground)">⛰ Surface</button>
+  <span id="mapV" class="seg" title="Which ground the map and the water show">
+    <button data-v="natural" class="on" title="The ground as surveyed">Natural</button><button data-v="design" title="The finished ground: every designed section and drain in place, with hill-shade">Design</button><button data-v="diff" title="Design minus natural: red = cut, blue = fill, grey = not touched">Difference</button></span>
   <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
   <span id="satNote" style="display:none">Imagery © Esri</span>
   <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
@@ -286,7 +290,7 @@
     </div>
   </div>
   <div id="water">
-    <h3>Water on natural</h3>
+    <h3 id="wHead">Water on natural</h3>
     <div class="row2">
       <button id="bFlow" title="Flow lines: thicker = more catchment">Flow</button>
       <button id="bPond" title="Hollows that hold water, filled to where they spill">Ponding</button>
@@ -1040,7 +1044,7 @@ $('bResolve').onclick = () => loadDesign(sel().design, true);
 $('bCF').onclick = () => { showCF = !showCF; renderDesign(); draw(); };
 
 // ---------- Water on natural (step 3): flow lines + ponding, computed in Python on a grid. ----------
-let W = null, wFlow = false, wPond = false, pondSel = null;
+let W = null, wFlow = false, wPond = false, pondSel = null, wReq = 0;
 function cellXY(c) {            // flat index → map metres (cell centre)
   const i = Math.floor(c / W.nu), j = c % W.nu, t = W.bearing * Math.PI / 180, s = W.spacing;
   return [W.origin[0] + s * (j * Math.sin(t) + i * Math.cos(t)), W.origin[1] + s * (j * Math.cos(t) - i * Math.sin(t))];
@@ -1056,7 +1060,11 @@ async function loadWater() {
   let scope = $('wScope').value;
   if (scope === 'sec') { if (!sel()) { $('wSum').textContent = 'Pick a section, or choose Whole survey.'; W = null; draw(); return; } scope = sel().id; }
   const t = performance.now();
-  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5);
+  const on = typeof MAPV !== 'undefined' && MAPV !== 'natural' ? 'design' : 'natural';
+  $('wHead').textContent = on === 'design' ? 'Water on design (finished ground)' : 'Water on natural';
+  const req = ++wReq;
+  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5, on);
+  if (req !== wReq) return;                // a newer request (view switch, new event) is on its way
   if (!r.ok) { flash(r.msg); renderDesign(); return; }
   W = r; W.ms = Math.round(performance.now() - t); pondSel = null;
   W.pts = new Map(); W.wet.forEach((c, k) => W.pts.set(c, k));
@@ -1352,7 +1360,7 @@ async function afterChange(r, msg) {
   DZ = null; G = null;
   if (msg) flash(msg);
   await loadDesign(); if (showGrid) loadGrid();
-  if (W && $('wScope').value === 'sec') loadWater();
+  if (W && $('wScope').value === 'sec' && W.on !== 'design') loadWater();   // on design: the map-view hook reloads it
 }
 async function undo() { if (TL?.can_undo) afterChange(await pywebview.api.undo(), 'Undone (kept in history as a new event)'); }
 async function redo() { if (TL?.can_redo) afterChange(await pywebview.api.redo(), 'Redone'); }
@@ -2019,29 +2027,47 @@ $('bSat').onclick = () => { setSat(!SAT_ON); pywebview.api.pref_flag('satellite'
 const _load9 = load;
 load = async function (id) { SAT = null; LP = null; showLP(); await _load9(id); if (SAT_ON) setSat(true); };
 
-// ----- Surface view: the whole survey filled by height from the triangles, with hill-shade -----
+// ----- Surface view: the survey's own triangles, each flat-shaded (its height colour × its hill-shade) -----
 let SURF_ON = false, RL = null, rlBusy = false;
-function reliefImage(r) {             // one pixel per cell; row 0 of the picture is the north edge
-  const z = new Uint16Array(Uint8Array.from(atob(r.z), c => c.charCodeAt(0)).buffer);
-  const sh = Uint8Array.from(atob(r.shade), c => c.charCodeAt(0));
-  const c = document.createElement('canvas'); c.width = r.nu; c.height = r.nv;
-  const cx = c.getContext('2d'), im = cx.createImageData(r.nu, r.nv), px = im.data;
-  for (let j = 0; j < r.nv; j++) for (let i = 0; i < r.nu; i++) {
-    const k = j * r.nu + i, o = ((r.nv - 1 - j) * r.nu + i) * 4;
-    if (z[k] === 65535) continue;
-    const t = sh[k] / 100, dk = 0.3 + 0.7 * Math.min(t, 1), br = Math.max(t - 1, 0) * 0.6;
-    const col = ramp((r.z0 + z[k] / 1000 - lo) / (hi - lo));
-    for (let q = 0; q < 3; q++) px[o + q] = col[q] * dk + (255 - col[q]) * br;
-    px[o + 3] = 255;
+const b64arr = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
+function tinPrep(r) {                 // decode once; group triangles by colour so a frame is a few hundred fills
+  r.X = b64arr(r.x, Float32Array); r.Y = b64arr(r.y, Float32Array); r.T = b64arr(r.tris, Uint32Array);
+  const val = b64arr(r.val, Float32Array), sh = b64arr(r.shade, Uint8Array), diff = r.view === 'diff', by = new Map();
+  for (let k = 0; k < val.length; k++) {
+    const t = sh[k] / 100, dk = (diff ? 0.35 : 0.3) + (diff ? 0.65 : 0.7) * Math.min(t, 1), br = Math.max(t - 1, 0) * (diff ? 0.4 : 0.6);
+    const col = diff ? (Math.abs(val[k]) < 0.005 ? [96, 100, 104] : cfColour(-val[k], r.dz_scale)) : ramp((val[k] - lo) / (hi - lo));
+    const q = col.map(c => Math.min(255, Math.round((c * dk + (255 - c) * br) / 3) * 3));
+    const key = (q[0] << 16) | (q[1] << 8) | q[2];
+    (by.get(key) || by.set(key, []).get(key)).push(k);
   }
-  cx.putImageData(im, 0, 0); return c;
+  r.groups = [...by].map(([key, idx]) => ({css: `rgb(${key >> 16},${(key >> 8) & 255},${key & 255})`, idx}));
+  r.cache = null; return r;
+}
+function tinPaint(R) {                // into an off-screen canvas for this view; pans and hovers reuse it
+  const dpr = devicePixelRatio || 1, key = [view.x, view.y, view.s, innerWidth, innerHeight, dpr].join();
+  if (R.cache && R.cacheKey === key) return R.cache;
+  const c = R.cache || document.createElement('canvas');
+  c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr);
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.lineJoin = 'round'; g.lineWidth = 0.7;
+  const X = R.X, Y = R.Y, T = R.T, W = innerWidth, H = innerHeight;
+  for (const {css, idx} of R.groups) {
+    g.beginPath();
+    for (const k of idx) {
+      const a = T[3 * k], b = T[3 * k + 1], d = T[3 * k + 2];
+      const ax = sx(X[a]), ay = sy(Y[a]), bx = sx(X[b]), by = sy(Y[b]), cx = sx(X[d]), cy = sy(Y[d]);
+      if (Math.max(ax, bx, cx) < 0 || Math.min(ax, bx, cx) > W || Math.max(ay, by, cy) < 0 || Math.min(ay, by, cy) > H) continue;
+      g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(cx, cy); g.closePath();
+    }
+    g.fillStyle = g.strokeStyle = css; g.fill(); g.stroke();      // the stroke hides the hairline seams
+  }
+  R.cache = c; R.cacheKey = key; return c;
 }
 function drawRelief() {
-  if (!SURF_ON || !RL) return false;
-  const sp = RL.spacing, w = RL.nu * sp * view.s, h = RL.nv * sp * view.s;
-  ctx.globalAlpha = SAT_ON ? 0.7 : 1; ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(RL.img, sx(-sp / 2), sy((RL.nv - 0.5) * sp), w, h);
-  ctx.globalAlpha = 1; return true;
+  const R = MAPV !== 'natural' && RLD ? RLD : SURF_ON ? RL : null;   // design / difference always fill
+  if (!R) return false;
+  const c = tinPaint(R);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = SAT_ON ? 0.7 : 1;
+  ctx.drawImage(c, 0, 0); ctx.restore(); return true;
 }
 async function setSurf(on) {
   SURF_ON = on; $('bSurf').classList.toggle('on', on);
@@ -2049,13 +2075,56 @@ async function setSurf(on) {
     rlBusy = true; $('bSurf').textContent = '⛰ Building…';
     const r = await pywebview.api.relief(); rlBusy = false; $('bSurf').textContent = '⛰ Surface';
     if (!r.ok) { flash(r.msg); SURF_ON = false; $('bSurf').classList.remove('on'); return; }
-    RL = r; RL.img = reliefImage(r);
+    RL = tinPrep(r);
   }
   draw();
 }
 $('bSurf').onclick = () => { setSurf(!SURF_ON); pywebview.api.pref_flag('surface', SURF_ON); };
 const _loadS = load;
-load = async function (id) { RL = null; await _loadS(id); if (SURF_ON) setSurf(true); };
+load = async function (id) { RL = null; RLD = null; evSeen = null; await _loadS(id); if (SURF_ON) setSurf(true); if (MAPV !== 'natural') loadMapView(); };
+
+// ----- Map view: Natural / Design / Difference. Design and Difference are rebuilt after every event. -----
+let MAPV = 'natural', RLD = null, rldBusy = false, rldAgain = false, evSeen = null;
+async function loadMapView() {
+  if (MAPV === 'natural' || !D) { RLD = null; if (D) legend(); draw(); return; }
+  if (rldBusy) { rldAgain = true; return; }
+  rldBusy = true; const v = MAPV, btn = document.querySelector(`#mapV [data-v="${v}"]`), txt = btn.textContent;
+  btn.textContent = 'Building…';
+  const r = await pywebview.api.relief(v);
+  rldBusy = false; btn.textContent = txt;
+  if (rldAgain || v !== MAPV) { rldAgain = false; return loadMapView(); }
+  if (!r.ok) { flash(r.msg); setMapView('natural'); return; }
+  r.view = v; RLD = tinPrep(r);
+  if (v === 'design' && !r.sections && !r.drains) flash('No designs yet: the design map is the natural ground');
+  legend(); draw();
+}
+const _legend9c = legend;
+legend = function () { _legend9c(); mapLegend(); };
+function mapLegend() {
+  if (MAPV === 'diff' && RLD && RLD.dz_scale) {
+    const L = RLD.dz_scale;
+    $('ramp').style.background = `linear-gradient(90deg, ${[-1,-.5,0,.5,1].map(t => `rgb(${cfColour(t * L, L).join(',')})`).join(',')})`;
+    $('lgName').textContent = 'Fill ← → Cut (m), grey = untouched'; $('span').textContent = '';
+    $('zlo').textContent = (-L).toFixed(2); $('zhi').textContent = '+' + L.toFixed(2);
+  } else if (MAPV === 'design') $('lgName').textContent = 'Finished height (m)';
+}
+function setMapView(v) {
+  MAPV = v;
+  for (const b of document.querySelectorAll('#mapV button')) b.classList.toggle('on', b.dataset.v === v);
+  loadMapView();                           // the old map stays up until the new one is ready
+  if (wFlow || wPond) loadWater();         // ponds follow the map: natural, or the finished ground
+}
+for (const b of document.querySelectorAll('#mapV button')) b.onclick = () => setMapView(b.dataset.v);
+// every saved change (solve, edit, drain, pond fix, undo…) reloads the timeline: a new event count means
+// the finished ground moved, so rebuild the design / difference map and its ponds
+const _loadTimeline9c = loadTimeline;
+loadTimeline = async function () {
+  await _loadTimeline9c();
+  const n = TL ? TL.events.length : null;
+  if (n === evSeen) return;
+  const first = evSeen === null; evSeen = n;
+  if (!first && MAPV !== 'natural') { loadMapView(); if (wFlow || wPond) loadWater(); }
+};
 
 // ----- Profile tool: draw a line, see natural vs design -----
 let LP = null, LPX = null, lpHover = null;
