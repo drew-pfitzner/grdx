@@ -48,6 +48,20 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       10 cm step shows. Cut/fill colours, the section outline and drains on it. Bundle any library
       (no web at runtime).
 
+- [ ] **16. Water always on, as map chips** (Drew, 2026-12-10). Flow lines and ponds on by default,
+      on whatever ground the map shows (natural or design). Two small chips on the map (top bar or
+      a corner): 💧 Flow, ◯ Ponds, to turn each off. Move the water settings (lines ≥ ha, ponds ≥ cm,
+      scope) and the pond list up the side panel, above Sections' detail; Fix a pond stays below.
+      Think about the side panel's order generally: what's used most goes first. Keep it quick:
+      water must not slow the map (reuse the 3D water fetch; one request per event).
+- [ ] **17. Rain in 3D** (Drew, 2026-12-10). Set a storm (mm per hour and how long it rains, or total
+      mm; a soak-in loss, mm/h) and watch it run off the ground shown, in the 3D view: play, pause,
+      a time slider, speed. A 2D shallow-water model on a grid (local inertial, numba), solved in
+      Python first, then the frames sent to the view (water depth per cell every minute or so).
+      Show depth on the ground, and where it leaves the survey. Say how much runs off, how much
+      stands where, and for how long. Target: a 1 h storm plus 3 h of draining on 50 ha in < 10 s;
+      whole survey on a coarser grid.
+
 ## Open
 
 - **Drew test:** load an `.ezigrade` from GRDX onto the tractor controller (from plan 1, step 8).
