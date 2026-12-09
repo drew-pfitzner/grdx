@@ -1,9 +1,9 @@
 # GRDX — session rules
 
-Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`.** Build one step per session.
+Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`** (plan 2; plan 1 is done, in `docs/archive/PLAN-v1.md`). Build one step per session.
 
 ## Each session
-1. Read `docs/PLAN.md`. Skim the feature sections. Read closely only the next unticked step and the
+1. Read `docs/PLAN.md`. Skim "Where things are". Read closely only the next unticked step and the
    **last** handover note.
 2. Do **only that step**. Don't start the next one, and don't refactor earlier steps unless this
    step needs it.
@@ -14,7 +14,7 @@ Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`,
 5. Stop. End with a 2–3 line summary for Drew and what he should check.
 
 ## Keep context low
-- Don't re-research the manuals or re-decode the file formats. The findings are in PLAN.md
+- Don't re-research the manuals or re-decode the file formats. The findings are in `docs/archive/PLAN-v1.md`
   ("What the files tell us").
 - Read code files only when you need them. Use grep and read line ranges, not whole files.
 - Don't print large data. Summarise it with counts, min/max and a few rows.
