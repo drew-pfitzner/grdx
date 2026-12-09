@@ -285,17 +285,6 @@
         <button class="warn" id="drDel">Delete drain</button></div>
     </div>
   </div>
-  <div id="report">
-    <div class="row2"><h3 style="flex:1">Job report</h3>
-      <button id="repPdf" title="Table, totals and the cut/fill map with flow lines, saved in the project's reports/ folder">PDF</button>
-      <button id="repCsv" title="The same table as CSV (opens in Excel)">CSV</button></div>
-    <table id="repT"></table>
-    <div class="hint" id="repHint"></div>
-    <div class="row2"><h3 style="flex:1">Export</h3>
-      <button id="expEzi" title="The file the controller reads: every survey point with natural + design heights, design points on each section grid and drain, and the triangles. Saved in the project's exports/ folder">.ezigrade</button>
-      <button id="expAll" title="Also CSV (E, N, natural, design, cut, fill), LandXML (natural + design TINs), KML for Google Earth (cut/fill squares, outlines, drains) and GeoJSON (outlines + drains with their report)">All files</button></div>
-    <div class="hint" id="expHint">Sections with an out-of-date design are left out (natural there).</div>
-  </div>
   <div id="water">
     <h3>Water on natural</h3>
     <div class="row2">
@@ -324,6 +313,17 @@
       <div id="pfOut" class="hint"></div>
       <div class="row2" id="pfAct" style="display:none"><button id="pfOk">Accept</button><button id="pfNo">Discard</button></div>
     </div>
+  </div>
+  <div id="report">
+    <div class="row2"><h3 style="flex:1">Job report</h3>
+      <button id="repPdf" title="Table, totals and the cut/fill map with flow lines, saved in the project's reports/ folder">PDF</button>
+      <button id="repCsv" title="The same table as CSV (opens in Excel)">CSV</button></div>
+    <table id="repT"></table>
+    <div class="hint" id="repHint"></div>
+    <div class="row2"><h3 style="flex:1">Export</h3>
+      <button id="expEzi" title="The file the controller reads: every survey point with natural + design heights, design points on each section grid and drain, and the triangles. Saved in the project's exports/ folder">.ezigrade</button>
+      <button id="expAll" title="Also CSV (E, N, natural, design, cut, fill), LandXML (natural + design TINs), KML for Google Earth (cut/fill squares, outlines, drains) and GeoJSON (outlines + drains with their report)">All files</button></div>
+    <div class="hint" id="expHint">Sections with an out-of-date design are left out (natural there).</div>
   </div>
   <div class="hint" id="evCount" style="margin-top:auto"></div>
 </div>
