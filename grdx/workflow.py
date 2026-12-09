@@ -55,9 +55,17 @@ def cell_limits(g, work: dict | None, s: dict):
     e, n, z = g.e[m], g.n[m], g.z[m]
     nc = len(z)
     mc0, mf0 = _num(s.get("max_cut")), _num(s.get("max_fill"))
-    rows, info = [], {"hinge": [], "features": [], "borrow_cells": None}
+    rows, info = [], {"hinge": [], "features": [], "borrow_cells": None, "inflow": None}
     if not work:
         return rows, mc0, mf0, info
+    if work.get("inflow") is not None and s.get("method") == "drain":     # step 11: water from outside
+        from .inflow import rows as inflow_rows
+        fall = _num(s.get("drain_min"))
+        r = inflow_rows(g, work["inflow"], 0.02 if fall is None else fall)
+        if r is not None:
+            idx, top, a = r
+            rows.append((idx, np.full(len(idx), -np.inf), top, "inflow"))
+            info["inflow"] = {"idx": idx, "m2": a, "ha": work["inflow"]["ha"]}
     tol = _num(s.get("hinge_tol"))
     tol = HINGE_TOL if tol is None else tol
     for h in work.get("hinge", []):

@@ -20,6 +20,7 @@ handover note (5 lines or fewer), stop.
 | `grdx/workflow.py` | Locks, hinges (shared edge within 2 cm of a locked neighbour), features |
 | `grdx/pondfix.py` | Pond fix (natural or design) |
 | `grdx/water.py` | Priority-flood, flow, ponds |
+| `grdx/inflow.py` | Water from outside a section: entries on its edge, rows to take it in, where it goes |
 | `grdx/report.py`, `export.py` | Job report (PDF/CSV); .ezigrade + others |
 | `ui/app.html` | Whole front end (3 `<script>` blocks, later ones wrap earlier functions) |
 
@@ -45,7 +46,7 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       event). **Test on WPN:** S1 with 20 m: the step at the outline < 2 cm; blend grade ≤ the max;
       meets natural at the outer edge; time. Check for any new ponds the blend makes outside the section.
 
-- [ ] **11. Water from neighbours.** When a section is solved with Drain to exit, look at the water
+- [x] **11. Water from neighbours.** When a section is solved with Drain to exit, look at the water
       that arrives at its edge from outside: from finished neighbours (locked or not, using their
       current designs) and from natural ground uphill. The design must take that water in where it
       arrives (the edge sits low enough for it to enter) and carry it to an exit, or the why-not report
@@ -72,3 +73,7 @@ WPN S1 20 m / 1 %: step at outline ≤ 7.5 mm, lean ≤ 1.00 %, 7 mm at the oute
 Gotcha: cell-to-cell grade in the band reaches 1.85 % (p99 0.99): the section's own kinks along the edge fan out and fade. Designs from before step 10 have no blend (box shows 0). Headless Chrome on a WPN copy: boxes → one event, panel + report lines right, no JS errors; the older Paddock block still leaves blends out. Selftest OK.
 Files: grdx/blend.py (new), app.py, grdx/report.py, grdx/sections.py (`set_blend`), grdx/workflow.py (fingerprint skips blend), ui/app.html.
 
+**Step 11 (2026-12-10).** `grdx/inflow.py`: water run over the whole survey on the finished ground without the section (`Api._arrivals`, cached per event); where it reaches the rim with nowhere lower to go is an entry. Drain to exit gets one row per entry: nearest edge cell ≤ entry height − min fall (tag "inflow", why-not offers "Leave that water out"). `rec["inflow"]` = ha in, ha per exit, stuck. UI: "Take water from outside" box (on by default) and a "Takes 145 ha from outside…" line.
+WPN copy: S2 drawn on S1's north edge, solved first with an exit 0.3 m below natural on the shared edge. S1 without: a 9 m³ pond (13 cm) on the shared edge; with: none, +39/+28 m³. Arrivals 0.45 s, S1 solve 0.5 s. The ~2,150 m³ pond at S1's exit 1 is there both ways (it straddles the exit, not the join).
+Gotcha: the preview solves on 20 m, so its ha differs (179 vs 145 at 5 m). A design isn't flagged when a neighbour changes later, so re-solve it by hand. S1 takes 134 ha at one entry right by its exit 1. Headless Chrome: panel text and the tick box work, no JS errors. Selftest OK.
+Files: grdx/inflow.py (new), app.py (`_ground` skip, `_arrivals`), grdx/workflow.py, grdx/lpgrid.py, grdx/whynot.py, ui/app.html, tests/test_inflow.py.

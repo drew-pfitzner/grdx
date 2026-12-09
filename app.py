@@ -30,6 +30,7 @@ from grdx import prefs
 from grdx import profile as prof
 from grdx.surface import inside, on_survey
 from grdx import blend
+from grdx import inflow
 
 UI = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "ui" / "app.html"
 READABLE = (".path", ".ezigrade", ".cdsdat")
@@ -185,7 +186,26 @@ class Api:
             if not dr:
                 raise ValueError(f"No drain {st['exit_drain']}")
             st["exits"] = channel.as_exits(dr, s["coords"], float(st.get("knot") or 20))
+        if st.get("method") == "drain" and st.get("inflow") is not False:
+            st["_work"]["inflow"] = self._arrivals(s, float(st.get("spacing") or 5))
         return st
+
+    def _arrivals(self, s, spacing):
+        """Water that runs into this section from outside (step 11), on the finished ground without it:
+        the other sections as they stand now, their blends, the drains. Cached until the next event."""
+        key = (len(self.secs.log.events()), s["id"], spacing, tuple(map(tuple, s["coords"])))
+        cache = self.__dict__.setdefault("_arr", {})
+        if key not in cache:
+            ground, drs = self._ground("design", skip=s["id"]), self._finished()[2]
+
+            def outside(e, n):
+                z = ground(e, n)
+                for rec, xs in drs:
+                    z = channel.burn(rec, xs, e, n, z)
+                return z
+            cache.clear()
+            cache[key] = inflow.arrivals(self.surf, s["coords"], outside, spacing)
+        return cache[key]
 
     def _work(self, s):
         """Locked neighbours near this section (with a sampler of their design) and every feature."""
@@ -461,9 +481,9 @@ class Api:
         return {"ok": True}
 
     # ---------- Drains (step 6c). Every saved change is an event; previews save nothing. ----------
-    def _ground(self, on="design"):
+    def _ground(self, on="design", skip=None):
         """Heights anywhere: natural, with each section's design over it when on = design, and each
-        section's edge blend (step 10) easing back to natural outside it."""
+        section's edge blend (step 10) easing back to natural outside it. skip: leave this section out."""
         def nat(e, n):
             z = self.surf.height(e, n)
             bad = np.isnan(z)
@@ -472,7 +492,7 @@ class Api:
             return z
         if on != "design":
             return nat
-        layers = self._layers()
+        layers = [L for L in self._layers() if L["id"] != skip]
         fields = [L["field"] for L in layers if L["field"]]
 
         def f(e, n):

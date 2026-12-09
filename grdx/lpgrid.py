@@ -285,6 +285,11 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
         rec["drain_min"] = _num(s.get("drain_min"))
         rec.update(extra)
         rec["drains"] = check(g, d, rec["exits"], ks)
+        if winfo.get("inflow"):
+            from .inflow import report as inflow_report
+            rec["inflow"] = inflow_report(g, d, rec["exits"], ks, winfo["inflow"])
+        elif s.get("inflow") is False:
+            rec["inflow"] = {"off": True}
     return rec, g, d
 
 

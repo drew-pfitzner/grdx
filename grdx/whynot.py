@@ -190,6 +190,9 @@ def _fix(ctx: dict, k: str, t: float, q, X, keep, dimp) -> dict | None:
         new = _out(old + t + 0.005, 0.01, up=True)
         what = "The join to the locked section" if k == "hinge" else "Fixed features"
         return {"key": k, "text": f"{what} needs to allow ±{new:.2f} m (not ±{old:g})", "set": {k + "_tol": new}}
+    if k == "inflow":                                       # step 11: the edge can't sit low enough
+        return {"key": "inflow", "text": f"Can't take the water from outside: the edge would have to sit "
+                f"{max(t, 0.01):.2f} m above where it arrives. Leave that water out", "set": {"inflow": False}}
     if k == "exit":
         A = ctx["rows"][0]
         n0 = ctx["n_base"]
