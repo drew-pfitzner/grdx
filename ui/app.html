@@ -205,6 +205,7 @@
   <span class="seg" id="v3Col" title="How to colour it"><button data-c="h" class="on">Height</button><button data-c="cf" title="Red = cut, blue = fill, grey = not touched">Cut/fill</button></span>
   <label class="hint" title="Stretch heights so small steps show. ×1 = true">Stretch ×<input type="range" id="v3Ex" min="1" max="50" step="1" value="10"><b id="v3ExN">10</b></label>
   <span class="seg" id="v3Area" title="How much ground to show"><button data-a="sec" title="The selected section and the ground round it, in more detail">Section</button><button data-a="job">Whole job</button></span>
+  <button id="v3Wat" title="Flow lines and ponds on the ground shown (lines and pond depth as set in Water)">💧 Water</button>
   <button id="v3Low" title="Drop the camera low to look across the ground">Low</button><button id="v3Top" title="Look straight down">Top</button>
   <div class="hint" id="v3Info">Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset</div>
 </div>
@@ -2446,7 +2447,7 @@ selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(
 </script>
 <script>
 // ---------- 3D view (plan 3, step 15): natural and finished ground on a height grid, WebGL, no library. ----------
-const V3 = {on: false, show: 'fin', col: 'h', ex: 10, area: 'job', data: null, sid: null, busy: false,
+const V3 = {on: false, show: 'fin', col: 'h', ex: 10, area: 'job', water: false, W: null, data: null, sid: null, busy: false,
             cam: {az: 0, el: 30, dist: 1000, tx: 0, ty: 0}, gl: null};
 const v3f32 = b => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
 
@@ -2505,7 +2506,8 @@ function v3Init() {
             uM: gl.getUniformLocation(pr, 'uM'), uLit: gl.getUniformLocation(pr, 'uLit'), uA: gl.getUniformLocation(pr, 'uA'),
             uTint: gl.getUniformLocation(pr, 'uTint')};
   V3.buf = {fin: gl.createBuffer(), finN: gl.createBuffer(), nat: gl.createBuffer(), natN: gl.createBuffer(),
-            col: gl.createBuffer(), idx: gl.createBuffer(), line: gl.createBuffer(), lineSel: gl.createBuffer(), lineDr: gl.createBuffer()};
+            col: gl.createBuffer(), idx: gl.createBuffer(), line: gl.createBuffer(), lineSel: gl.createBuffer(), lineDr: gl.createBuffer(),
+            wPos: gl.createBuffer(), wCol: gl.createBuffer(), fPos: gl.createBuffer()};
   return gl;
 }
 
@@ -2528,6 +2530,62 @@ async function v3Load() {                         // ask Python for the heights 
   v3Index(); v3Geom(); v3Colours();
   if (first) v3Reset();
   v3Info(null); v3Draw();
+  if (V3.water) v3Water();
+}
+// Water in 3D: the same flow lines and ponds as the map's Water panel, on the ground shown.
+async function v3Water() {
+  if (!V3.on || !V3.water || !V3.data) { V3.W = null; v3WaterGeom(); v3Draw(); return; }
+  const on = V3.show === 'nat' ? 'natural' : 'design', scope = V3.sid || 'survey';
+  const key = `${scope}|${on}|${V3.data.events ?? ''}|${$('wCatch').value}|${$('wDepth').value}|${$('dSpacing').value}`;
+  if (V3.W && V3.W.key === key) { v3WaterGeom(); v3Draw(); return; }
+  const req = V3.wReq = (V3.wReq || 0) + 1;
+  $('v3Wat').textContent = '💧 Water…';
+  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5, on);
+  $('v3Wat').textContent = '💧 Water';
+  if (req !== V3.wReq) return;
+  if (!r.ok) { flash(r.msg); return; }
+  r.key = key; r.amin = Math.max(1, (+$('wCatch').value || 0.5) * 1e4);
+  r.cell = new Map(r.wet.map((c, k) => [c, k]));
+  V3.W = r; v3WaterGeom(); v3Info(null); v3Draw();
+}
+function v3CellXY(W, c) {                          // water grid flat index → map metres (as cellXY)
+  const i = Math.floor(c / W.nu), j = c % W.nu, t = W.bearing * Math.PI / 180, s = W.spacing;
+  return [W.origin[0] + s * (j * Math.sin(t) + i * Math.cos(t)), W.origin[1] + s * (j * Math.cos(t) - i * Math.sin(t))];
+}
+function v3CellAt(W, x, y) {
+  const t = W.bearing * Math.PI / 180, dx = x - W.origin[0], dy = y - W.origin[1];
+  const j = Math.round((dx * Math.sin(t) + dy * Math.cos(t)) / W.spacing), i = Math.round((dx * Math.cos(t) - dy * Math.sin(t)) / W.spacing);
+  return i < 0 || j < 0 || i >= W.nv || j >= W.nu ? -1 : i * W.nu + j;
+}
+function v3WaterGeom() {                          // ponds: flat squares at the pond's level; flow: ribbons on the ground
+  const gl = V3.gl, r = V3.data, W = V3.W; V3.nW = V3.nF = 0;
+  if (!gl || !r || !W || !V3.water) return;
+  const Z = V3.show === 'nat' ? r.natZ : r.finZ, ex = V3.ex;
+  const P = [], C = [], F = [];
+  const t = W.bearing * Math.PI / 180, h = W.spacing / 2;
+  const ax = [Math.cos(t) * h, -Math.sin(t) * h], ay = [Math.sin(t) * h, Math.cos(t) * h];   // half a cell along i and j
+  const lv = W.ponds.map(p => p.level);
+  W.wet.forEach((c, k) => {
+    const [x, y] = v3CellXY(W, c), z = (lv[W.pid[k] - 1] - r.mid) * ex + 0.01 * ex, d = W.depth[k];
+    const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * ax[0] + b * ay[0] - r.cx, y + a * ax[1] + b * ay[1] - r.cy, z]);
+    for (const v of [q[0], q[1], q[2], q[0], q[2], q[3]]) P.push(...v);
+    const u = Math.min(1, d / 0.3), col = [Math.round(90 - 60 * u), Math.round(170 - 90 * u), Math.round(255 - 40 * u), Math.round(150 + 80 * u)];
+    for (let m = 0; m < 6; m++) C.push(...col);
+  });
+  const lift = 0.04 * ex + 0.02 * r.spacing;
+  for (let k = 0; k < W.from.length; k++) {
+    const [x1, y1] = v3CellXY(W, W.from[k]), [x2, y2] = v3CellXY(W, W.to[k]);
+    const z1 = v3H(Z, x1, y1), z2 = v3H(Z, x2, y2);
+    if (!Number.isFinite(z1) || !Number.isFinite(z2)) continue;
+    const L = Math.hypot(x2 - x1, y2 - y1) || 1, w = Math.min(3, 0.35 + 0.45 * Math.log10(W.acc[k] / W.amin + 1)) * r.spacing / 2;
+    const px = -(y2 - y1) / L * w, py = (x2 - x1) / L * w;
+    const a = [x1 - r.cx, y1 - r.cy, (z1 - r.mid) * ex + lift], b = [x2 - r.cx, y2 - r.cy, (z2 - r.mid) * ex + lift];
+    const q = [[a[0] - px, a[1] - py, a[2]], [a[0] + px, a[1] + py, a[2]], [b[0] + px, b[1] + py, b[2]], [b[0] - px, b[1] - py, b[2]]];
+    for (const v of [q[0], q[1], q[2], q[0], q[2], q[3]]) F.push(...v);
+  }
+  const put = (buf, a, T) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new T(a), gl.STATIC_DRAW); };
+  put(V3.buf.wPos, P, Float32Array); put(V3.buf.wCol, C, Uint8Array); put(V3.buf.fPos, F, Float32Array);
+  V3.nW = P.length / 3; V3.nF = F.length / 3;
 }
 function v3Index() {                              // two triangles per grid square with four heights
   const r = V3.data, gl = V3.gl, {nx, ny} = r, z = r.natZ, out = [];
@@ -2560,7 +2618,7 @@ function v3Geom() {
   const show = V3.show === 'nat' ? r.natZ : r.finZ;
   const [P, N] = v3Pos(show); put(b.fin, P); put(b.finN, N);
   if (V3.show === 'both') { const [P2, N2] = v3Pos(r.natZ); put(b.nat, P2); put(b.natN, N2); }
-  v3Lines();
+  v3Lines(); v3WaterGeom();
 }
 const V3RAMP = [[0, [59, 111, 182]], [0.25, [79, 157, 105]], [0.5, [184, 196, 106]], [0.75, [217, 163, 91]], [1, [181, 101, 74]]];
 function v3Ramp(t) {
@@ -2642,6 +2700,14 @@ function v3Draw() {
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
   gl.drawElements(gl.TRIANGLES, V3.nIdx, it, 0);
   gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1);
+  if (V3.nF || V3.nW) {                           // flow ribbons, then ponds (see-through)
+    gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1); gl.uniform1f(L.uLit, 0);
+    if (V3.nF) { attr(L.aPos, B.fPos, 3); gl.uniform4f(L.uTint, 0.36, 0.78, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, V3.nF); }
+    if (V3.nW) { attr(L.aPos, B.wPos, 3); attr(L.aCol, B.wCol, 4, gl.UNSIGNED_BYTE, true); gl.uniform4f(L.uTint, 0, 0, 0, 0);
+      gl.uniform1f(L.uA, 0.85); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, V3.nW); gl.depthMask(true);
+      gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1); gl.uniform1f(L.uA, 1); }
+    gl.uniform1f(L.uLit, 1);
+  }
   if (V3.show === 'both') {                       // natural as a see-through skin
     attr(L.aPos, B.nat, 3); attr(L.aNrm, B.natN, 3);
     gl.uniform1f(L.uA, 0.38); gl.uniform4f(L.uTint, 0.85, 0.88, 0.95, 1); gl.depthMask(false);
@@ -2674,11 +2740,19 @@ function v3Pick(px, py) {                         // march the mouse ray over th
 }
 function v3Info(p) {
   const r = V3.data, el = $('v3Info'); if (!r) return;
-  const tag = `${r.nx}×${r.ny} at ${r.spacing} m · ${V3.col === 'cf' ? `colour ±${V3.lim.toFixed(2)} m · ` : ''}`;
+  const W = V3.water && V3.W, tag = `${r.nx}×${r.ny} at ${r.spacing} m · ${V3.col === 'cf' ? `colour ±${V3.lim.toFixed(2)} m · ` : ''}` +
+    (W ? `${W.ponds.length} ponds, ${Math.round(W.ponds.reduce((a, q) => a + q.volume_m3, 0)).toLocaleString()} m³ (${W.on === 'design' ? 'finished' : 'natural'}) · ` : '');
   if (!p) { el.textContent = tag + 'Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset'; return; }
   const n = v3H(r.natZ, p.x, p.y), f = v3H(r.finZ, p.x, p.y), d = f - n;
   el.textContent = tag + `Natural ${n.toFixed(3)} m · Finished ${f.toFixed(3)} m · ` +
-    (Math.abs(d) < 0.005 ? 'not touched' : d < 0 ? `cut ${(-d).toFixed(3)} m` : `fill ${d.toFixed(3)} m`);
+    (Math.abs(d) < 0.005 ? 'not touched' : d < 0 ? `cut ${(-d).toFixed(3)} m` : `fill ${d.toFixed(3)} m`) + v3WetAt(p);
+}
+function v3WetAt(p) {
+  const W = V3.W; if (!W || !V3.water) return '';
+  const k = W.cell.get(v3CellAt(W, p.x, p.y));
+  if (k === undefined) return '';
+  const pd = W.ponds[W.pid[k] - 1];
+  return ` · water ${(W.depth[k] * 100).toFixed(0)} cm (pond ${pd.id}: ${pd.volume_m3.toLocaleString()} m³)`;
 }
 
 function v3Open(on) {
@@ -2692,10 +2766,11 @@ function v3Btns() {
   document.querySelectorAll('#v3Show button').forEach(b => b.classList.toggle('on', b.dataset.v === V3.show));
   document.querySelectorAll('#v3Col button').forEach(b => b.classList.toggle('on', b.dataset.c === V3.col));
   document.querySelectorAll('#v3Area button').forEach(b => b.classList.toggle('on', b.dataset.a === V3.area));
-  $('v3ExN').textContent = V3.ex;
+  $('v3ExN').textContent = V3.ex; $('v3Wat').classList.toggle('on', V3.water);
 }
 $('b3d').onclick = () => v3Open(!V3.on);
-document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns(); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); } });
+document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns(); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); if (V3.water) v3Water(); } });
+$('v3Wat').onclick = () => { V3.water = !V3.water; v3Btns(); v3Water(); };
 document.querySelectorAll('#v3Col button').forEach(b => b.onclick = () => { V3.col = b.dataset.c; v3Btns(); if (V3.data) { v3Colours(); v3Info(null); v3Draw(); } });
 document.querySelectorAll('#v3Area button').forEach(b => b.onclick = () => { V3.area = b.dataset.a; v3Btns(); v3Load(); });
 $('v3Ex').oninput = () => { V3.ex = +$('v3Ex').value; v3Btns(); if (V3.data) { v3Geom(); v3Draw(); } };

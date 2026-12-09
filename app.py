@@ -1019,7 +1019,7 @@ class Api:
                    "sections": [{"id": s["id"], "name": s["name"], "xy": rel(s["coords"]),
                                  "designed": bool(s.get("design"))} for s in secs.values()],
                    "drains": [{"name": d["name"], "xy": rel(d["path"])} for d in self.secs.drains().values()],
-                   "sid": sid, "seconds": round(time.perf_counter() - t0, 2)}
+                   "sid": sid, "events": key[0], "seconds": round(time.perf_counter() - t0, 2)}
             self._v3 = (key, out)
             return out
         except Exception as e:
