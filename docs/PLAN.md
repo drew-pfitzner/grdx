@@ -48,13 +48,22 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       10 cm step shows. Cut/fill colours, the section outline and drains on it. Bundle any library
       (no web at runtime).
 
-- [ ] **16. Water always on, as map chips** (Drew, 2026-12-10). Flow lines and ponds on by default,
+- [ ] **16. Cut : fill counts the blend** (Drew, 2026-12-10). Found: S3 balanced at 1.3 inside the outline
+      (6,590 / 5,069), but its 40 m blend cut 3,291 and filled 134, so the job had 3,117 m³ to take
+      away. By default the section's balance must include its blend: section + blend cut = ratio ×
+      (section + blend fill), with Import on top as now. Simple way first: solve, work out the blend,
+      move the section's import by the blend's shortfall, solve again (2–4 rounds, stop within
+      max(10 m³, 0.5 %)). If that's too slow or doesn't settle, put the blend in the LP: each edge
+      cell's step × its share of the band area (linear while the lean cap isn't hit). A tick "Balance
+      with the blend" (on) for the old way. Report: S3 + blend at 1.3, "in balance". Re-test the
+      speed targets (preview < 1 s, full 5 m solve < 10 s). Works for every method, not just Drain.
+- [ ] **17. Water always on, as map chips** (Drew, 2026-12-10). Flow lines and ponds on by default,
       on whatever ground the map shows (natural or design). Two small chips on the map (top bar or
       a corner): 💧 Flow, ◯ Ponds, to turn each off. Move the water settings (lines ≥ ha, ponds ≥ cm,
       scope) and the pond list up the side panel, above Sections' detail; Fix a pond stays below.
       Think about the side panel's order generally: what's used most goes first. Keep it quick:
       water must not slow the map (reuse the 3D water fetch; one request per event).
-- [ ] **17. Rain in 3D** (Drew, 2026-12-10). Set a storm (mm per hour and how long it rains, or total
+- [ ] **18. Rain in 3D** (Drew, 2026-12-10). Set a storm (mm per hour and how long it rains, or total
       mm; a soak-in loss, mm/h) and watch it run off the ground shown, in the 3D view: play, pause,
       a time slider, speed. A 2D shallow-water model on a grid (local inertial, numba), solved in
       Python first, then the frames sent to the view (water depth per cell every minute or so).
