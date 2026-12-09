@@ -1,7 +1,9 @@
 """GRDX — native Mac window (pywebview). Run: .venv/bin/python app.py"""
 from __future__ import annotations
 
+import math
 import os
+import time
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -318,12 +320,56 @@ class Api:
             y += (bd["n"] - self.surf.n0).tolist()
             dz += (-bd["tot"]).tolist()
             nat += self._ground("natural")(bd["e"], bd["n"]).tolist()
-        return {"ok": True, "design": rec, "committed": bool(commit), "check": chk,
+        patch = self._patch(sid, coords, g, d, bd) if coords is not None and sid else None
+        return {"ok": True, "design": rec, "committed": bool(commit), "check": chk, "patch": patch,
                 "origin": [round(float(g.e[0, 0] - self.surf.e0), 3), round(float(g.n[0, 0] - self.surf.n0), 3)],
                 "nu": g.nu, "nv": g.nv, "spacing": g.spacing, "bearing": g.bearing, "idx": idx.tolist(),
                 "x": [round(v, 2) for v in x], "y": [round(v, 2) for v in y],
                 "nat": [round(v, 3) for v in nat], "dz": [round(v, 3) for v in dz],
                 "blend": bd and bd["stats"], "events": len(self.secs.log.events())}
+
+    def _patch(self, sid, coords, g, d, bd, margin=40.0, max_edge=80.0):
+        """The section's design as triangles, joined to the ground round it (plan 3, step 13): its cells,
+        points along its outline, its blend band and the survey points out to `margin` m past them, in one
+        TIN. A step or shelf where design meets natural shows in the shading, like the natural map.
+        val: mean finished height per triangle; dz: mean design − natural (+ fill)."""
+        import base64
+        b64 = lambda a: base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+        from scipy.spatial import cKDTree
+        m = g.mask & np.isfinite(d)
+        smp = channel.grid_sampler(g, d)
+        oe, on_ = export.outline_points(coords, g.spacing / 2)
+        E = [g.e[m], oe]
+        N = [g.n[m], on_]
+        Z = [d[m], smp(oe, on_)]
+        if bd and len(bd["e"]):
+            nb = self._ground("natural")(bd["e"], bd["n"])
+            E.append(bd["e"]); N.append(bd["n"]); Z.append(nb + bd["tot"])
+        ae, an = np.concatenate(E), np.concatenate(N)
+        lo_e, hi_e, lo_n, hi_n = ae.min() - margin, ae.max() + margin, an.min() - margin, an.max() + margin
+        pe, pn = self.pts.e, self.pts.n
+        k = (pe > lo_e) & (pe < hi_e) & (pn > lo_n) & (pn < hi_n)
+        se, sn = pe[k], pn[k]
+        keep = ~inside(coords, se, sn)
+        if bd and len(bd["e"]):
+            dist, _ = cKDTree(np.column_stack([bd["e"], bd["n"]])).query(np.column_stack([se, sn]))
+            keep &= dist > 0.75 * g.spacing
+        se, sn = se[keep], sn[keep]
+        E.append(se); N.append(sn); Z.append(self._ground("design", skip=sid)(se, sn))
+        e, n, z = np.concatenate(E), np.concatenate(N), np.concatenate(Z)
+        ok = np.isfinite(z)
+        e, n, z = e[ok], n[ok], z[ok]
+        t = export.tin(e, n, max_edge)
+        if not len(t):
+            return None
+        if getattr(self, "_relief", None) is None:
+            self.relief("natural")
+        k = self._relief["k"] if getattr(self, "_relief", None) else None
+        tv = tin_view(e, n, z, t, k=k)
+        dz = (z - self._ground("natural")(e, n))[t].mean(axis=1)
+        out = self._pack_tin(e - self.surf.e0, n - self.surf.n0, t, tv["mean"], tv["shade"], b64)
+        out["dz"] = b64(np.asarray(dz, "<f4"))
+        return out
 
     # ---------- Timeline (step 4b). Every call adds an event; nothing is overwritten. ----------
     def timeline(self):
@@ -928,6 +974,53 @@ class Api:
                 ch = np.abs(val[np.abs(val) > 0.005])
                 out["dz_scale"] = round(float(np.percentile(ch, 98)), 3) if ch.size else 0.1
             self._relief_d = (key, out)
+            return out
+        except Exception as e:
+            return _err(e)
+
+    def view3d(self, sid=None, cells=250_000):
+        """Heights for the 3D view (plan 3, step 15): natural and finished ground on one square grid, over
+        the section (sid, out 60 m past its blend) or the whole survey. Spacing is picked so the grid has
+        about `cells` points. x0, y0: m from the survey's south-west corner (the map's frame); nat, fin:
+        float32 rows south → north, NaN off the survey. Also each section's outline and each drain's path."""
+        try:
+            import base64
+            b64 = lambda a: base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+            if not self.secs:
+                raise RuntimeError("Open a project to see it in 3D")
+            key = (len(self.secs.log.events()), sid, cells)
+            if getattr(self, "_v3", None) and self._v3[0] == key:
+                return self._v3[1]
+            t0 = time.perf_counter()
+            secs = self.secs.all()
+            xy = self.surf.xy
+            if sid and sid in secs:
+                c = np.asarray(secs[sid]["coords"], float)
+                b = ((secs[sid].get("design") or {}).get("blend") or {}).get("dist") or 0.0
+                pad = float(b) + 60.0
+                e_lo, n_lo = c.min(axis=0) - pad
+                e_hi, n_hi = c.max(axis=0) + pad
+            else:
+                e_lo, n_lo = xy.min(axis=0) + (self.surf.e0, self.surf.n0)
+                e_hi, n_hi = xy.max(axis=0) + (self.surf.e0, self.surf.n0)
+            sp = max(1.0, math.ceil(math.sqrt((e_hi - e_lo) * (n_hi - n_lo) / cells) * 2) / 2)
+            nx, ny = int((e_hi - e_lo) // sp) + 1, int((n_hi - n_lo) // sp) + 1
+            E, N = np.meshgrid(e_lo + sp * np.arange(nx), n_lo + sp * np.arange(ny))
+            E, N = E.ravel(), N.ravel()
+            nat = self.surf.height(E, N)
+            on = np.isfinite(nat)
+            fin = np.full_like(nat, np.nan)
+            fin[on] = self._finished()[0](E[on], N[on])
+            rel = lambda pts: [[round(a - self.surf.e0, 2), round(b - self.surf.n0, 2)] for a, b in pts]
+            out = {"ok": True, "x0": round(float(e_lo - self.surf.e0), 3), "y0": round(float(n_lo - self.surf.n0), 3),
+                   "spacing": sp, "nx": nx, "ny": ny,
+                   "nat": b64(nat.astype("<f4")), "fin": b64(fin.astype("<f4")),
+                   "zmin": round(float(np.nanmin(nat)), 3), "zmax": round(float(np.nanmax(nat)), 3),
+                   "sections": [{"id": s["id"], "name": s["name"], "xy": rel(s["coords"]),
+                                 "designed": bool(s.get("design"))} for s in secs.values()],
+                   "drains": [{"name": d["name"], "xy": rel(d["path"])} for d in self.secs.drains().values()],
+                   "sid": sid, "seconds": round(time.perf_counter() - t0, 2)}
+            self._v3 = (key, out)
             return out
         except Exception as e:
             return _err(e)

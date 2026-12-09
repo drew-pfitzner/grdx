@@ -118,7 +118,7 @@ def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None
     if status != "optimal":
         if band is not None:
             return None, False
-        raise NoAnswer("No design fits all these limits. Try a wider slope range, more smoothing, "
+        raise NoAnswer("No design fits all these limits. Try a wider slope range, a looser Smooth (bigger, or off), "
                        "a bigger max cut/fill, or some import/export." if status == "infeasible" else
                        f"The solver stopped: {status}")
     q = x[:K]

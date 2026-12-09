@@ -23,6 +23,11 @@
   #ramp { height:10px; border-radius:5px; margin:6px 0 4px; }
   #legend .row { display:flex; justify-content:space-between; color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; }
   #hover { top:64px; left:12px; min-width:190px; font-variant-numeric:tabular-nums; display:none; }
+  #v3cv { position:absolute; left:0; top:0; width:100%; height:100%; display:none; cursor:grab; }
+  body.v3 #v3cv { display:block; } body.v3 #hover, body.v3 #legend { display:none !important; }
+  #v3bar { top:64px; left:12px; display:none; flex-wrap:wrap; gap:8px; align-items:center; max-width:calc(100% - 330px); }
+  body.v3 #v3bar { display:flex; } #v3bar input[type=range] { width:110px; vertical-align:middle; accent-color:#f0c050; }
+  #v3bar #v3Info { flex-basis:100%; font-variant-numeric:tabular-nums; }
   #hover span { color:var(--dim); display:inline-block; width:52px; }
   #msg { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); pointer-events:none; }
   .hint { color:var(--dim); font-size:11px; }
@@ -41,6 +46,8 @@
   .sec:hover { background:#232a30; }
   .sec.sel { border-color:#f0c050; background:#2a2a22; }
   .sec b { display:block; }
+  .sec .sdel { float:right; margin:-3px -4px 0 6px; padding:0 6px; border:0; background:none; color:var(--dim); font-size:12px; cursor:pointer; }
+  .sec .sdel:hover { color:#ff6b5a; }
   .sec span { color:var(--dim); font-size:11px; }
   #detail { border-top:1px solid var(--line); padding-top:10px; display:none; flex-direction:column; gap:8px; }
   #detail input[type=text], #detail input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line);
@@ -87,6 +94,10 @@
   #pfOut { font-size:12px; line-height:1.4; } #pfOut .ok { color:#6fd08c; } #pfOut .bad { color:#ff8a7a; }
   #drainIn { font-size:12px; color:#8fb8e8; } #drainIn.bad { color:#ff6b5a; }
   #drainOk { font-size:12px; } #drainOk.ok { color:#6fd08c; } #drainOk.bad { color:#ff6b5a; }
+  .help { display:none; color:var(--dim); font-size:10.5px; line-height:1.3; margin:-3px 0 2px 70px; }
+  body.explain .help { display:block; }
+  button.mini { font-size:11px; padding:2px 7px; text-transform:none; letter-spacing:0; float:right; }
+  #lpMore summary { cursor:pointer; margin:2px 0; } #lpMore .more { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
   .ctl2 { display:grid; grid-template-columns:64px 1fr 1fr; gap:6px; align-items:center; }
   .ctl2 label { color:var(--dim); font-size:12px; } .ctl2 input { width:100% !important; text-align:right; }
   #mode { top:12px; left:50%; transform:translateX(-50%); display:none; color:#f0c050; }
@@ -172,6 +183,7 @@
 </head>
 <body>
 <canvas id="map"></canvas>
+<canvas id="v3cv"></canvas>
 <div id="msg">Loading…</div>
 
 <div class="card" id="top">
@@ -181,12 +193,21 @@
   <button id="bSurf" title="Fill the survey with its own triangles, coloured by height and hill-shaded so rises and gullies stand out (natural ground)">⛰ Surface</button>
   <span id="mapV" class="seg" title="Which ground the map and the water show">
     <button data-v="natural" class="on" title="The ground as surveyed">Natural</button><button data-v="design" title="The finished ground: every designed section and drain in place, with hill-shade">Design</button><button data-v="diff" title="Design minus natural: red = cut, blue = fill, grey = not touched">Difference</button></span>
+  <button id="b3d" title="See the ground in 3D: drag to turn, right-drag or shift-drag to move, scroll to zoom">🧊 3D</button>
   <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
   <span id="satNote" style="display:none">Imagery © Esri</span>
   <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
 </div>
 
 <div class="card" id="hover"></div>
+<div class="card" id="v3bar">
+  <span class="seg" id="v3Show" title="Which ground to show"><button data-v="fin" class="on" title="The finished ground: every design, blend and drain in place">Finished</button><button data-v="nat" title="The ground as surveyed">Natural</button><button data-v="both" title="Finished, with natural as a see-through skin over it">Both</button></span>
+  <span class="seg" id="v3Col" title="How to colour it"><button data-c="h" class="on">Height</button><button data-c="cf" title="Red = cut, blue = fill, grey = not touched">Cut/fill</button></span>
+  <label class="hint" title="Stretch heights so small steps show. ×1 = true">Stretch ×<input type="range" id="v3Ex" min="1" max="50" step="1" value="10"><b id="v3ExN">10</b></label>
+  <span class="seg" id="v3Area" title="How much ground to show"><button data-a="sec" title="The selected section and the ground round it, in more detail">Section</button><button data-a="job">Whole job</button></span>
+  <button id="v3Low" title="Drop the camera low to look across the ground">Low</button><button id="v3Top" title="Look straight down">Top</button>
+  <div class="hint" id="v3Info">Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset</div>
+</div>
 <div class="card" id="mode"></div>
 
 <div class="card" id="panel">
@@ -209,7 +230,7 @@
       <button id="bGrid">Show grid</button>
     </div>
     <div id="design">
-      <h3>Design</h3>
+      <h3>Design <button id="bHelp" class="mini" title="Show or hide a line under each setting saying what it does">ⓘ Explain</button></h3>
       <div class="seg"><button id="mBest" title="Least-squares plane through the natural, then balanced">Best fit</button>
         <button id="mPlane" title="You set the main and cross grade; height is set to balance cut and fill">Set slopes</button>
         <button id="mLP" title="The least dirt moved, within the limits you set: slopes, smoothing, max cut/fill, import">Variable</button>
@@ -222,31 +243,51 @@
         <label class="hint"><input type="checkbox" id="preAsDef"> ★</label><button id="preOk">Save</button></div>
       <div class="hint" id="preHint"></div>
       <div class="ctl"><label>Main %</label><input type="range" id="rMain" min="-0.3" max="0.6" step="0.005"><input type="number" id="nMain" step="0.005"></div>
+      <div class="help">Slope along the field, the way the bearing points (+ = falls that way). Variable and Drain work it out.</div>
       <div class="ctl"><label>Cross %</label><input type="range" id="rCross" min="-0.3" max="0.3" step="0.005"><input type="number" id="nCross" step="0.005"></div>
+      <div class="help">Slope across the field, at right angles to the bearing.</div>
       <div class="ctl"><label>Bearing °</label><button id="bAuto" title="Follow the natural fall">Auto</button><input type="number" id="nBear" step="1" min="0" max="360"></div>
+      <div class="help">Which way “main” runs, degrees from north. Auto follows the way the ground already falls.</div>
       <div class="ctl"><label>Cut : fill</label><input type="range" id="rRatio" min="1" max="2" step="0.05"><input type="number" id="nRatio" step="0.05" min="0.1"></div>
+      <div class="help">Dirt dug ÷ dirt placed. 1.3 digs 30 % extra, because placed dirt settles.</div>
       <div class="ctl2"><label title="Outside the outline the design eases back to natural over this band, so there's no step at the edge. Inside another designed section it stops.">Blend</label><input type="number" id="bDist" step="5" min="0" value="20" title="Blend distance, m (0 = off)" placeholder="m"><input type="number" id="bMax" step="0.1" min="0" value="1" title="Steepest the blend may lean away from natural, %. A big step at the edge makes the band wider (up to 5 × the distance). Blank = no limit" placeholder="max %"></div>
+      <div class="help">Outside the outline the ground eases back to natural over this many metres, no steeper than the %, so the edge has no step. 0 = off.</div>
       <div id="lpBox">
+        <div class="row2"><span class="hint">Limits · a blank box = no limit</span><button id="bLpReset" class="mini" title="Clear every limit back to the start settings and solve">Reset limits</button></div>
+        <div class="help">Each limit makes a design harder to find. If “no design fits”, loosen one or press Reset limits.</div>
         <div class="ctl2"><label>Main %</label><input type="number" id="lMainMin" step="0.01" title="Min main fall %" placeholder="min"><input type="number" id="lMainMax" step="0.01" title="Max main fall %" placeholder="max"></div>
+        <div class="help">The range the slope along may take anywhere. Drain ignores the min: it uses Min fall below.</div>
         <div class="ctl2"><label>Cross %</label><input type="number" id="lCrossMin" step="0.01" title="Min cross fall % (− = rises to the right)" placeholder="min"><input type="number" id="lCrossMax" step="0.01" title="Max cross fall %" placeholder="max"></div>
-        <div class="ctl"><label title="Max change in grade, % per 100 m. Blank = off">Smooth</label><input type="range" id="rSmooth" min="0.01" max="1" step="0.01"><input type="number" id="lSmooth" step="0.01" min="0" placeholder="off"></div>
-        <div class="ctl"><label>Max cut m</label><input type="range" id="rCut" min="0.05" max="1.5" step="0.01"><input type="number" id="lCut" step="0.01" min="0" placeholder="none"></div>
-        <div class="ctl"><label>Max fill m</label><input type="range" id="rFill" min="0.05" max="1.5" step="0.01"><input type="number" id="lFill" step="0.01" min="0" placeholder="none"></div>
+        <div class="help">The range the slope across may take. − = rises to the right.</div>
+        <div class="ctl"><label title="Max change in grade, % per 100 m. Blank = off">Smooth</label><input type="range" id="rSmooth" min="0.01" max="1.01" step="0.01" title="Slide to the right end for off"><input type="number" id="lSmooth" step="0.01" min="0" placeholder="off"></div>
+        <div class="help">How fast the slope may change, % per 100 m. Off = any. Small = strict; 0 = one flat plane, which rarely fits.</div>
+        <div class="ctl"><label>Max cut m</label><input type="range" id="rCut" min="0.05" max="1.51" step="0.01" title="Slide to the right end for off"><input type="number" id="lCut" step="0.01" min="0" placeholder="off"></div>
+        <div class="ctl"><label>Max fill m</label><input type="range" id="rFill" min="0.05" max="1.51" step="0.01" title="Slide to the right end for off"><input type="number" id="lFill" step="0.01" min="0" placeholder="off"></div>
+        <div class="help">The deepest dig and highest fill anywhere, metres. Off = no limit.</div>
+        <details id="lpMore"><summary class="hint">More limits</summary><div class="more">
         <div class="ctl2"><label>Height m</label><input type="number" id="lZMin" step="0.1" placeholder="min"><input type="number" id="lZMax" step="0.1" placeholder="max"></div>
+        <div class="help">Keeps the finished ground between these heights, m.</div>
         <div class="ctl2"><label title="Bank m³ brought in (+) or taken away (−)">Import m³</label><input type="number" id="lImp" step="100" value="0"><span class="hint">+ in, − out</span></div>
+        <div class="help">Dirt brought in (+) or carted away (−), m³. 0 = cut and fill balance.</div>
         <div class="ctl2"><label title="Spacing of the design's control points. Smaller = follows the ground closer, slower">Knots m</label><input type="number" id="lKnot" step="5" min="5" value="20"><span class="hint" id="lGot"></span></div>
+        <div class="help">How often the surface may bend, m. Smaller follows the ground closer but solves slower.</div>
         <div class="ctl2"><label title="How far design may sit from the locked neighbour's edge (join) and from a fixed feature. Blank = 0.02 m">Hold ± m</label><input type="number" id="lHinge" step="0.01" min="0" placeholder="join 0.02" title="Join to a locked neighbour, ± m"><input type="number" id="lFixed" step="0.01" min="0" placeholder="fixed 0.02" title="Fixed features, ± m"></div>
+        <div class="help">How closely the design must meet a locked neighbour’s edge (join) and fixed features, ± m.</div>
+        </div></details>
       </div>
       <div id="drainBox">
         <div class="ctl"><label title="Min fall along the water's path to the exit, %">Min fall %</label><input type="range" id="rDrain" min="0.01" max="0.3" step="0.01"><input type="number" id="lDrain" step="0.01" min="0" value="0.02"></div>
+        <div class="help">The flattest any water path to the exit may be. 0.02 % = 2 cm per 100 m.</div>
         <div class="row2"><span class="hint">Exits:</span>
           <button id="bExAuto" title="Where the water already leaves the section (found on the natural surface)">Natural</button>
           <button id="bExPlace" title="Click the map to add an exit where you want the water to go">Place</button></div>
+        <div class="help">Where water leaves the section. Natural finds them; Place lets you click your own. Or pick a drawn drain.</div>
         <div class="row2"><span class="hint">or into</span><select id="exDrain" title="A drawn drain is the exit line: the section falls into it"><option value="">— no drain —</option></select></div>
         <div class="row2" id="exFloorRow" style="display:none"><label class="hint" title="Solve the drain's floor with the field: its grades, min/max depth and outlet from the drain's profile. It trades drain depth against field dirt. Saving saves both. Off = keep the drain's floor as it is"><input type="checkbox" id="exFloor" checked> Shape the drain floor too</label></div>
         <div id="exList"></div>
         <div id="drainOk"></div>
         <div class="row2"><label class="hint" title="Water that runs in from outside (natural ground uphill and the other sections as they are now): the edge sits low enough to let it in, and it goes to an exit"><input type="checkbox" id="exIn" checked> Take water from outside</label></div>
+        <div class="help">Plans for runoff from the ground round the section: the edge sits low enough to let it in, and it goes to an exit.</div>
         <div id="drainIn"></div>
       </div>
       <div class="row2"><button id="bCF">Cut/fill map</button><button id="bResolve" style="display:none">Re-solve</button></div>
@@ -481,9 +522,10 @@ function setSecs(r) {
 }
 function renderList() {
   $('secs').innerHTML = SECS.map(s => `<div class="sec ${s.id === selId ? 'sel' : ''}" data-id="${s.id}">
-      <b>${esc(s.name)}</b><span>${s.ha} ha · falls ${s.fall_pct.toFixed(2)} % to ${Math.round(s.bearing)}°</span></div>`).join('');
+      <button class="sdel" data-del="${s.id}" title="Delete ${esc(s.name)} (undo brings it back)">✕</button><b>${esc(s.name)}</b><span>${s.ha} ha · falls ${s.fall_pct.toFixed(2)} % to ${Math.round(s.bearing)}°</span></div>`).join('');
   $('nosecs').style.display = SECS.length ? 'none' : 'block';
   for (const el of document.querySelectorAll('.sec')) el.onclick = () => select(el.dataset.id);
+  for (const b of document.querySelectorAll('.sec .sdel')) b.onclick = e => { e.stopPropagation(); deleteSection(b.dataset.del); };
   const s = sel();
   $('detail').style.display = s ? 'flex' : 'none';
   renderDesign();
@@ -550,7 +592,7 @@ function arrow(x1, y1, x2, y2) {
   ctx.lineTo(x2 - 9 * Math.cos(a + .45), y2 - 9 * Math.sin(a + .45)); ctx.closePath(); ctx.fill();
 }
 function legend() {   // the ramp shows the section's range while its grid is on
-  if (cfOn()) {
+  if (cfOn() && !DZ.patch) {          // plan 3: a design with triangles is coloured like the map round it
     $('ramp').style.background = `linear-gradient(90deg, ${[-1,-.5,0,.5,1].map(t => `rgb(${cfColour(t * DZ.lim).join(',')})`).join(',')})`;
     $('lgName').textContent = 'Fill ← → Cut (m)'; $('span').textContent = '';
     $('zlo').textContent = (-DZ.lim).toFixed(2); $('zhi').textContent = '+' + DZ.lim.toFixed(2); return;
@@ -732,6 +774,8 @@ addEventListener('keydown', e => {
     else if (e.key === 'Enter') finishDraw();
     else if (e.key === 'Backspace') { drawPts.pop(); draw(); }
   } else if (e.key === 'Escape' && selId) { selId = null; G = null; renderList(); draw(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && selId && !(typeof drSel !== 'undefined' && drSel)
+           && !['TEXTAREA', 'SELECT'].includes(e.target.tagName)) { e.preventDefault(); deleteSection(selId); }
 });
 $('bDraw').onclick = () => drawPts ? endDraw() : startDraw();
 $('ezSel').onchange = async () => {
@@ -741,11 +785,14 @@ $('ezSel').onchange = async () => {
   $('ezSel').value = '';
 };
 $('dName').onkeydown = async e => { if (e.key === 'Enter') { setSecs(await pywebview.api.rename_section(selId, $('dName').value)); $('dName').blur(); } };
-$('bDel').onclick = async () => {
-  const s = sel(); if (!s) return;
-  // No pop-up: the delete is an event, so it can be brought back from the timeline (step 4b).
-  setSecs(await pywebview.api.delete_section(s.id)); flash(`Deleted ${s.name} (kept in history)`);
-};
+async function deleteSection(id) {
+  const s = SECS.find(x => x.id === id); if (!s) return;
+  // No pop-up: the delete is an event, so undo (⌘Z) or the timeline brings it back (step 4b).
+  if (!setSecs(await pywebview.api.delete_section(s.id))) return;      // a locked one says why
+  if (id === DZ?.sid) DZ = null;
+  renderList(); draw(); flash(`Deleted ${s.name} · ⌘Z brings it back`);
+}
+$('bDel').onclick = () => selId && deleteSection(selId);
 $('bGrid').onclick = async () => { showGrid = !showGrid; if (showGrid) await loadGrid(); renderList(); draw(); };
 $('dSpacing').onchange = () => { if (showGrid) loadGrid(); if (W) loadWater(); };
 addEventListener('resize', size);
@@ -801,9 +848,15 @@ function putLP(d) {
     const v = d && k in d ? d[k] : LP_DEF[k];
     $(id).value = v === null || v === undefined ? '' : v;
   }
-  for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']])
-    if ($(n).value !== '') $(r).value = $(n).value;
+  for (const [r, n] of SL) slTo(r, n);
+  const more = ['lZMin', 'lZMax', 'lHinge', 'lFixed'].some(id => $(id) && $(id).value !== '')
+    || (+$('lImp').value || 0) !== 0 || (+$('lKnot').value || 20) !== 20;
+  if (more) $('lpMore').open = true;
 }
+// Limit sliders (plan 3, step 14): the right-hand end is "off", so dragging back turns a limit off.
+const SL = [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']];
+const slTo = (r, n) => { $(r).value = $(n).value === '' ? $(r).max : $(n).value; };
+const slFrom = (r, n) => { $(n).value = +$(r).value >= +$(r).max - 1e-9 ? '' : $(r).value; };
 async function loadDesign(settings = null, commit = false) {
   const s = sel(); if (!s) { DZ = null; renderDesign(); return; }
   if (!settings && !s.design) { DZ = null; renderDesign(); draw(); return; }
@@ -903,6 +956,19 @@ function designStats() {
 function drawDesign() {
   const Z = GH ? GH.cf : (cfOn() ? DZ : null);
   if (!Z || !showCF) return;
+  if (Z.patch && typeof tinPrep === 'function') {   // plan 3: the design as triangles, joined to the ground round it
+    const diff = typeof MAPV !== 'undefined' && MAPV === 'diff', key = diff ? 'Rd' : 'Rh';
+    if (!Z[key]) Z[key] = tinPrep({...Z.patch, val: diff ? Z.patch.dz : Z.patch.val, view: diff ? 'diff' : 'design',
+                                   dz_scale: diff && RLD && RLD.dz_scale ? RLD.dz_scale : Z.lim});
+    const c = tinPaint(Z[key]);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = typeof SAT_ON !== 'undefined' && SAT_ON ? 0.7 : 1;
+    ctx.drawImage(c, 0, 0); ctx.restore();
+    if (Z === DZ && Z.check) {
+      const t = Z.bearing * Math.PI / 180, h = Z.spacing * view.s / 2 + 0.3;
+      drawDrain(Z, Math.sin(t), -Math.cos(t), Math.cos(t), Math.sin(t), h);
+    }
+    return;
+  }
   const t = Z.bearing * Math.PI / 180, h = Z.spacing * view.s / 2 + 0.3;
   const ux = Math.sin(t), uy = -Math.cos(t), vx = Math.cos(t), vy = Math.sin(t);
   for (let i = 0; i < Z.x.length; i++) {
@@ -954,6 +1020,7 @@ function renderWhy() {
     el.innerHTML = w.busy ? '<div class="wt">No design fits. Working out why…</div>'
       : '<div class="wt">No design fits these limits.</div><button id="bWhy" class="fix">Why not? Find the fixes</button>';
     if (!w.busy) $('bWhy').onclick = askWhy;
+    el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
     return;
   }
   const fx = w.r.fixes || [];
@@ -973,6 +1040,7 @@ function renderWhy() {
       loadDesign(st, true);
     };
   });
+  el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
 }
 function drawWhy() {                     // the cells a fix needs (shaded amber) and where it moves an exit (ringed)
   const w = WHY && WHY.sid === selId && WHY.r ? WHY.r : null;
@@ -1064,15 +1132,29 @@ $('rDrain').oninput = () => { $('lDrain').value = $('rDrain').value; loadDesign(
 $('rDrain').onchange = () => loadDesign(settingsFromUI('drain'), true);
 $('lDrain').onchange = () => { $('rDrain').value = $('lDrain').value; loadDesign(settingsFromUI('drain'), true); };
 for (const id of Object.values(LP_IDS)) $(id).onchange = () => {
-  for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']]) if (id === n && $(n).value !== '') $(r).value = $(n).value;
+  for (const [r, n] of SL) if (id === n) slTo(r, n);
   loadDesign(settingsFromUI(isLP(DZ?.design.method) ? DZ.design.method : 'lp'), true);
 };
-for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']]) {
+for (const [r, n] of SL) {
   const m = () => isLP(DZ?.design.method) ? DZ.design.method : 'lp';
-  $(r).oninput = () => { $(n).value = $(r).value; loadDesign(settingsFromUI(m())); };
+  $(r).oninput = () => { slFrom(r, n); loadDesign(settingsFromUI(m())); };
   $(r).onchange = () => loadDesign(settingsFromUI(m()), true);
 }
 $('bResolve').onclick = () => loadDesign(sel().design, true);
+$('bLpReset').onclick = () => {          // every limit back to the start settings, then solve (one event)
+  const w = WHY && WHY.sid === selId ? WHY.settings : null;
+  const m = w ? w.method : DZ?.design.method, meth = isLP(m) ? m : 'lp';
+  WHY = null; renderWhy();
+  for (const [k, id] of Object.entries(LP_IDS)) { const v = LP_DEF[k]; $(id).value = v === null || v === undefined ? '' : v; }
+  for (const [r, n] of SL) slTo(r, n);
+  $('lDrain').value = 0.02; $('rDrain').value = 0.02; $('lpMore').open = false;
+  loadDesign(settingsFromUI(meth), true);
+};
+// Explain (step 14): a plain line under each setting. On until you turn it off.
+const setExplain = on => { document.body.classList.toggle('explain', on); $('bHelp').classList.toggle('on', on);
+  try { localStorage.setItem('grdx.explain', on ? '1' : '0'); } catch (e) {} };
+setExplain((() => { try { return localStorage.getItem('grdx.explain') !== '0'; } catch (e) { return true; } })());
+$('bHelp').onclick = () => setExplain(!document.body.classList.contains('explain'));
 $('bCF').onclick = () => { showCF = !showCF; renderDesign(); draw(); };
 
 // ---------- Water on natural (step 3): flow lines + ponding, computed in Python on a grid. ----------
@@ -2361,6 +2443,288 @@ selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(
   if (p.satellite) setSat(true);
   if (p.surface) setSurf(true);
 })();
+</script>
+<script>
+// ---------- 3D view (plan 3, step 15): natural and finished ground on a height grid, WebGL, no library. ----------
+const V3 = {on: false, show: 'fin', col: 'h', ex: 10, area: 'job', data: null, sid: null, busy: false,
+            cam: {az: 0, el: 30, dist: 1000, tx: 0, ty: 0}, gl: null};
+const v3f32 = b => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
+
+function v3Mat() {                                // column-major 4×4 helpers
+  const mul = (a, b) => { const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; }
+    return o; };
+  const persp = (fov, asp, n, f) => { const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+    o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; };
+  const look = (e, c, u) => {
+    let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; let l = Math.hypot(...z); z = z.map(v => v / l);
+    let x = [u[1] * z[2] - u[2] * z[1], u[2] * z[0] - u[0] * z[2], u[0] * z[1] - u[1] * z[0]]; l = Math.hypot(...x); x = x.map(v => v / l);
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -d(x, e), -d(y, e), -d(z, e), 1]); };
+  const inv = m => {                              // general 4×4 inverse
+    const a = m, o = new Float32Array(16);
+    const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4],
+          b03 = a[1] * a[6] - a[2] * a[5], b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6],
+          b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12], b08 = a[8] * a[15] - a[11] * a[12],
+          b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+    const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+    o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det;
+    o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+    o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det;
+    o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+    o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det;
+    o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+    o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det;
+    o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+    return o; };
+  return {mul, persp, look, inv};
+}
+const M3 = v3Mat();
+
+function v3Init() {
+  if (V3.gl) return V3.gl;
+  const cv = $('v3cv'), gl = cv.getContext('webgl2', {antialias: true}) ||
+    (() => { const g = cv.getContext('webgl', {antialias: true}); if (g) g.getExtension('OES_element_index_uint'); return g; })();
+  if (!gl) { flash('This Mac can\'t draw 3D (no WebGL).'); return null; }
+  const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, `attribute vec3 aPos; attribute vec3 aNrm; attribute vec4 aCol;
+    uniform mat4 uM; varying vec3 vN; varying vec4 vC;
+    void main() { vN = aNrm; vC = aCol; gl_Position = uM * vec4(aPos, 1.0); }`));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vN; varying vec4 vC;
+    uniform float uLit; uniform float uA; uniform vec4 uTint;
+    void main() { vec3 c = uTint.a > 0.0 ? uTint.rgb : vC.rgb;
+      float s = 1.0;
+      if (uLit > 0.5) { vec3 n = normalize(vN); s = 0.42 + 0.58 * max(dot(n, normalize(vec3(-0.45, 0.55, 0.70))), 0.0); }
+      gl_FragColor = vec4(c * s, uA); }`));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  V3.gl = gl; V3.pr = pr;
+  V3.loc = {aPos: gl.getAttribLocation(pr, 'aPos'), aNrm: gl.getAttribLocation(pr, 'aNrm'), aCol: gl.getAttribLocation(pr, 'aCol'),
+            uM: gl.getUniformLocation(pr, 'uM'), uLit: gl.getUniformLocation(pr, 'uLit'), uA: gl.getUniformLocation(pr, 'uA'),
+            uTint: gl.getUniformLocation(pr, 'uTint')};
+  V3.buf = {fin: gl.createBuffer(), finN: gl.createBuffer(), nat: gl.createBuffer(), natN: gl.createBuffer(),
+            col: gl.createBuffer(), idx: gl.createBuffer(), line: gl.createBuffer(), lineSel: gl.createBuffer(), lineDr: gl.createBuffer()};
+  return gl;
+}
+
+async function v3Load() {                         // ask Python for the heights (cached there until the next event)
+  if (!V3.on) return;
+  if (V3.busy) { V3.again = true; return; }
+  const sid = V3.area === 'sec' && selId ? selId : null;
+  V3.busy = true; $('v3Info').textContent = 'Loading the 3D ground…';
+  const r = await pywebview.api.view3d(sid);
+  V3.busy = false;
+  if (V3.again) { V3.again = false; return v3Load(); }
+  if (!r.ok) { $('v3Info').textContent = r.msg; return; }
+  const first = !V3.data || V3.sid !== sid;
+  r.natZ = v3f32(r.nat); r.finZ = v3f32(r.fin); delete r.nat; delete r.fin;
+  const zs = Array.from(r.natZ).filter(Number.isFinite).sort((a, b) => a - b);
+  r.lo = zs[Math.floor(zs.length * 0.02)]; r.hi = zs[Math.floor(zs.length * 0.98)]; r.mid = (r.lo + r.hi) / 2;
+  r.cx = r.x0 + (r.nx - 1) * r.spacing / 2; r.cy = r.y0 + (r.ny - 1) * r.spacing / 2;
+  V3.data = r; V3.sid = sid;
+  if (!v3Init()) return;
+  v3Index(); v3Geom(); v3Colours();
+  if (first) v3Reset();
+  v3Info(null); v3Draw();
+}
+function v3Index() {                              // two triangles per grid square with four heights
+  const r = V3.data, gl = V3.gl, {nx, ny} = r, z = r.natZ, out = [];
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+    if (Number.isFinite(z[a]) && Number.isFinite(z[b]) && Number.isFinite(z[c]) && Number.isFinite(z[d])) out.push(a, b, d, a, d, c);
+  }
+  V3.nIdx = out.length;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, V3.buf.idx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(out), gl.STATIC_DRAW);
+}
+function v3Pos(Z) {                               // positions (m from the view's centre, heights stretched) and normals
+  const r = V3.data, {nx, ny, spacing: sp} = r, ex = V3.ex, n = nx * ny;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
+  const h = k => Number.isFinite(Z[k]) ? (Z[k] - r.mid) * ex : 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i;
+    P[k * 3] = r.x0 + i * sp - r.cx; P[k * 3 + 1] = r.y0 + j * sp - r.cy; P[k * 3 + 2] = h(k);
+    const ok = q => q >= 0 && q < n && Number.isFinite(Z[q]);
+    const l = i > 0 && ok(k - 1) ? k - 1 : k, rr = i < nx - 1 && ok(k + 1) ? k + 1 : k;
+    const dn = j > 0 && ok(k - nx) ? k - nx : k, up = j < ny - 1 && ok(k + nx) ? k + nx : k;
+    const gx = (h(rr) - h(l)) / (Math.max(1, (rr - l)) * sp), gy = (h(up) - h(dn)) / (Math.max(1, (up - dn) / nx) * sp);
+    const m = Math.hypot(gx, gy, 1);
+    N[k * 3] = -gx / m; N[k * 3 + 1] = -gy / m; N[k * 3 + 2] = 1 / m;
+  }
+  return [P, N];
+}
+function v3Geom() {
+  const gl = V3.gl, r = V3.data, b = V3.buf;
+  const put = (buf, a) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); };
+  const show = V3.show === 'nat' ? r.natZ : r.finZ;
+  const [P, N] = v3Pos(show); put(b.fin, P); put(b.finN, N);
+  if (V3.show === 'both') { const [P2, N2] = v3Pos(r.natZ); put(b.nat, P2); put(b.natN, N2); }
+  v3Lines();
+}
+const V3RAMP = [[0, [59, 111, 182]], [0.25, [79, 157, 105]], [0.5, [184, 196, 106]], [0.75, [217, 163, 91]], [1, [181, 101, 74]]];
+function v3Ramp(t) {
+  t = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < V3RAMP.length; i++) if (t <= V3RAMP[i][0]) {
+    const [a, ca] = V3RAMP[i - 1], [b, cb] = V3RAMP[i], u = (t - a) / (b - a);
+    return ca.map((c, k) => Math.round(c + u * (cb[k] - c)));
+  }
+  return V3RAMP[V3RAMP.length - 1][1];
+}
+function v3Colours() {
+  const r = V3.data, gl = V3.gl, n = r.nx * r.ny, C = new Uint8Array(n * 4);
+  const Z = V3.show === 'nat' ? r.natZ : r.finZ;
+  let lim = 0.1;
+  if (V3.col === 'cf') {
+    const ch = []; for (let k = 0; k < n; k += 3) { const d = Math.abs(r.finZ[k] - r.natZ[k]); if (d > 0.005) ch.push(d); }
+    ch.sort((a, b) => a - b); lim = ch.length ? Math.max(0.05, ch[Math.floor(ch.length * 0.98)]) : 0.1;
+  }
+  V3.lim = lim;
+  for (let k = 0; k < n; k++) {
+    let c;
+    if (V3.col === 'cf') { const d = r.natZ[k] - r.finZ[k];            // + = cut
+      c = Math.abs(d) < 0.005 ? [128, 132, 136] : cfColour(d, lim); }
+    else c = v3Ramp((Z[k] - r.lo) / Math.max(0.01, r.hi - r.lo));
+    C[k * 4] = c[0]; C[k * 4 + 1] = c[1]; C[k * 4 + 2] = c[2]; C[k * 4 + 3] = 255;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.col); gl.bufferData(gl.ARRAY_BUFFER, C, gl.STATIC_DRAW);
+}
+function v3H(Z, x, y) {                           // bilinear height at map x, y (NaN off the grid)
+  const r = V3.data, u = (x - r.x0) / r.spacing, v = (y - r.y0) / r.spacing;
+  const i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= r.nx - 1 || j >= r.ny - 1) return NaN;
+  const fu = u - i, fv = v - j, k = j * r.nx + i;
+  return (Z[k] * (1 - fu) + Z[k + 1] * fu) * (1 - fv) + (Z[k + r.nx] * (1 - fu) + Z[k + r.nx + 1] * fu) * fv;
+}
+function v3Lines() {                              // outlines and drains draped on the ground shown, a little above it
+  const r = V3.data, gl = V3.gl, Z = V3.show === 'nat' ? r.natZ : r.finZ, step = r.spacing / 2;
+  const lift = 0.04 * V3.ex + 0.02 * r.spacing;
+  const strip = (xy, closed) => { const o = [], pts = closed ? [...xy, xy[0]] : xy;
+    for (let s = 0; s < pts.length - 1; s++) {
+      const [ax, ay] = pts[s], [bx, by] = pts[s + 1], m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+      for (let t = 0; t < m; t++) {
+        const p = [[ax + (bx - ax) * t / m, ay + (by - ay) * t / m], [ax + (bx - ax) * (t + 1) / m, ay + (by - ay) * (t + 1) / m]];
+        const h = p.map(([x, y]) => v3H(Z, x, y));
+        if (!h.every(Number.isFinite)) continue;
+        p.forEach(([x, y], q) => o.push(x - r.cx, y - r.cy, (h[q] - r.mid) * V3.ex + lift));
+      }
+    }
+    return o; };
+  const sel = [], oth = [], dr = [];
+  for (const s of r.sections) (s.id === selId ? sel : oth).push(...strip(s.xy, true));
+  for (const d of r.drains) dr.push(...strip(d.xy, false));
+  const put = (buf, a) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); return a.length / 3; };
+  V3.nLine = put(V3.buf.line, oth); V3.nSel = put(V3.buf.lineSel, sel); V3.nDr = put(V3.buf.lineDr, dr);
+}
+function v3Reset() {
+  const r = V3.data, w = (r.nx - 1) * r.spacing, h = (r.ny - 1) * r.spacing;
+  V3.cam = {az: 20, el: 28, dist: Math.max(w, h) * 1.1, tx: 0, ty: 0};
+}
+function v3Mvp() {
+  const cv = $('v3cv'), c = V3.cam, el = c.el * Math.PI / 180, az = c.az * Math.PI / 180;
+  const eye = [c.tx + c.dist * Math.cos(el) * Math.sin(az), c.ty - c.dist * Math.cos(el) * Math.cos(az), c.dist * Math.sin(el)];
+  const P = M3.persp(40 * Math.PI / 180, cv.width / cv.height, c.dist * 0.01, c.dist * 20);
+  return M3.mul(P, M3.look(eye, [c.tx, c.ty, 0], [0, 0, 1]));
+}
+function v3Draw() {
+  const gl = V3.gl, cv = $('v3cv'); if (!gl || !V3.data || !V3.on) return;
+  const dpr = devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  gl.viewport(0, 0, W, H); gl.clearColor(0.08, 0.094, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const L = V3.loc, B = V3.buf, it = gl.UNSIGNED_INT;
+  V3.mvp = v3Mvp(); gl.uniformMatrix4fv(L.uM, false, V3.mvp);
+  const attr = (loc, buf, size, type = gl.FLOAT, norm = false) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, 0, 0); };
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.idx);
+  attr(L.aPos, B.fin, 3); attr(L.aNrm, B.finN, 3); attr(L.aCol, B.col, 4, gl.UNSIGNED_BYTE, true);
+  gl.uniform1f(L.uLit, 1); gl.uniform1f(L.uA, 1); gl.uniform4f(L.uTint, 0, 0, 0, 0);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+  gl.drawElements(gl.TRIANGLES, V3.nIdx, it, 0);
+  gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1);
+  if (V3.show === 'both') {                       // natural as a see-through skin
+    attr(L.aPos, B.nat, 3); attr(L.aNrm, B.natN, 3);
+    gl.uniform1f(L.uA, 0.38); gl.uniform4f(L.uTint, 0.85, 0.88, 0.95, 1); gl.depthMask(false);
+    gl.drawElements(gl.TRIANGLES, V3.nIdx, it, 0); gl.depthMask(true);
+  }
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1);
+  gl.uniform1f(L.uLit, 0); gl.uniform1f(L.uA, 1);
+  for (const [buf, n, c] of [[B.line, V3.nLine, [0.92, 0.92, 0.92]], [B.lineDr, V3.nDr, [0.3, 0.65, 1]], [B.lineSel, V3.nSel, [0.94, 0.75, 0.31]]]) {
+    if (!n) continue;
+    attr(L.aPos, buf, 3); gl.uniform4f(L.uTint, c[0], c[1], c[2], 1); gl.drawArrays(gl.LINES, 0, n);
+  }
+}
+let v3Raf = 0; const v3Redraw = () => { if (!v3Raf) v3Raf = requestAnimationFrame(() => { v3Raf = 0; v3Draw(); }); };
+
+function v3Pick(px, py) {                         // march the mouse ray over the height grid → map x, y
+  const cv = $('v3cv'), r = V3.data; if (!r || !V3.mvp) return null;
+  const nx = px / cv.clientWidth * 2 - 1, ny = 1 - py / cv.clientHeight * 2, I = M3.inv(V3.mvp);
+  const un = z => { const v = [0, 1, 2, 3].map(k => I[k] * nx + I[4 + k] * ny + I[8 + k] * z + I[12 + k]); return v.slice(0, 3).map(a => a / v[3]); };
+  const a = un(-1), b = un(1), Z = V3.show === 'nat' ? r.natZ : r.finZ;
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), st = r.spacing / 2, n = Math.min(20000, Math.ceil(len / st));
+  let prev = null;
+  for (let s = 0; s <= n; s++) {
+    const t = s / n, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t;
+    const h = v3H(Z, x + r.cx, y + r.cy);
+    if (Number.isFinite(h) && z <= (h - r.mid) * V3.ex) return {x: x + r.cx, y: y + r.cy};
+    prev = h;
+  }
+  return null;
+}
+function v3Info(p) {
+  const r = V3.data, el = $('v3Info'); if (!r) return;
+  const tag = `${r.nx}×${r.ny} at ${r.spacing} m · ${V3.col === 'cf' ? `colour ±${V3.lim.toFixed(2)} m · ` : ''}`;
+  if (!p) { el.textContent = tag + 'Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset'; return; }
+  const n = v3H(r.natZ, p.x, p.y), f = v3H(r.finZ, p.x, p.y), d = f - n;
+  el.textContent = tag + `Natural ${n.toFixed(3)} m · Finished ${f.toFixed(3)} m · ` +
+    (Math.abs(d) < 0.005 ? 'not touched' : d < 0 ? `cut ${(-d).toFixed(3)} m` : `fill ${d.toFixed(3)} m`);
+}
+
+function v3Open(on) {
+  V3.on = on; document.body.classList.toggle('v3', on); $('b3d').classList.toggle('on', on);
+  if (!on) { draw(); return; }
+  v3Btns();
+  if (!v3Init()) { V3.on = false; document.body.classList.remove('v3'); $('b3d').classList.remove('on'); return; }
+  v3Load();
+}
+function v3Btns() {
+  document.querySelectorAll('#v3Show button').forEach(b => b.classList.toggle('on', b.dataset.v === V3.show));
+  document.querySelectorAll('#v3Col button').forEach(b => b.classList.toggle('on', b.dataset.c === V3.col));
+  document.querySelectorAll('#v3Area button').forEach(b => b.classList.toggle('on', b.dataset.a === V3.area));
+  $('v3ExN').textContent = V3.ex;
+}
+$('b3d').onclick = () => v3Open(!V3.on);
+document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns(); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); } });
+document.querySelectorAll('#v3Col button').forEach(b => b.onclick = () => { V3.col = b.dataset.c; v3Btns(); if (V3.data) { v3Colours(); v3Info(null); v3Draw(); } });
+document.querySelectorAll('#v3Area button').forEach(b => b.onclick = () => { V3.area = b.dataset.a; v3Btns(); v3Load(); });
+$('v3Ex').oninput = () => { V3.ex = +$('v3Ex').value; v3Btns(); if (V3.data) { v3Geom(); v3Draw(); } };
+$('v3Low').onclick = () => { V3.cam.el = 5; v3Draw(); };
+$('v3Top').onclick = () => { V3.cam.el = 89; v3Draw(); };
+(() => {
+  const cv = $('v3cv'); let drag = null;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('mousedown', e => { drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; cv.style.cursor = 'grabbing'; });
+  addEventListener('mouseup', () => { drag = null; cv.style.cursor = ''; });
+  addEventListener('mousemove', e => {
+    if (!V3.on) return;
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y, c = V3.cam; drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) {
+        const k = c.dist / cv.clientHeight * 0.8, a = c.az * Math.PI / 180;
+        c.tx += (-dx * Math.cos(a) - dy * Math.sin(a)) * k; c.ty += (-dx * Math.sin(a) + dy * Math.cos(a)) * k;   // the ground follows the mouse
+      } else { c.az = (c.az - dx * 0.3) % 360; c.el = Math.max(1, Math.min(89, c.el + dy * 0.25)); }
+      v3Redraw();
+    } else if (e.target === cv) v3Info(v3Pick(e.offsetX, e.offsetY));
+  });
+  cv.addEventListener('wheel', e => { e.preventDefault(); V3.cam.dist *= Math.exp(e.deltaY * 0.0015); v3Redraw(); }, {passive: false});
+  cv.addEventListener('dblclick', () => { if (V3.data) { v3Reset(); v3Draw(); } });
+  addEventListener('resize', () => V3.on && v3Redraw());
+  addEventListener('keydown', e => { if (e.key === 'Escape' && V3.on && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) v3Open(false); });
+  setInterval(() => { if (V3.on && !V3.busy && V3.area === 'sec' && (selId || null) !== V3.sid) v3Load(); }, 500);
+})();
+{ const _ss = setSecs; setSecs = function (r) { const ok = _ss(r); if (V3.on) v3Load(); return ok; }; }
+{ const _ld = loadDrains; loadDrains = async function (...a) { const out = await _ld(...a); if (V3.on) v3Load(); return out; }; }
 </script>
 </body>
 </html>

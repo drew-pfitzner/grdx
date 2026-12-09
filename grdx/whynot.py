@@ -29,7 +29,7 @@ SCALE = {"grade_pct": 0.05, "smooth": 0.05, "m": 0.10, "m3_per_ha": 100.0}
 MIN_FALL = 0.01          # % : the least min fall a fix may suggest
 GRADES = ("main_min", "main_max", "cross_min", "cross_max", "drain_min")
 NAMES = {"main_min": "Min main fall", "main_max": "Max main fall", "cross_min": "Min cross fall",
-         "cross_max": "Max cross fall", "drain_min": "Min fall", "smooth": "Smoothing", "max_cut": "Max cut",
+         "cross_max": "Max cross fall", "drain_min": "Min fall", "smooth": "Smooth", "max_cut": "Max cut",
          "max_fill": "Max fill", "min_z": "Min height", "max_z": "Max height"}
 
 
@@ -341,6 +341,9 @@ def explain(surf, coords, settings: dict) -> dict:
         f = _fix(ctx, k, t.get(k, 0.0), q, X, keep, dimp)
         if f:
             fixes.append({**f, "rel": round(float(size), 2)})
+            if k == "smooth":                                # looser than any number: always fixes it too
+                fixes.append({"key": "smooth_off", "text": "Turn Smooth off", "set": {"smooth": None},
+                              "rel": round(float(size), 2) + 0.01})
     together = False
     if not fixes:                                            # nothing works alone: stretch everything at once
         f = _together(surf, coords, ctx, have)
