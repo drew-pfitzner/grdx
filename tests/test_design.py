@@ -71,3 +71,18 @@ def test_wpn_fields_speed():
         rec, *_ = plane.solve(s, poly, {"method": "bestfit"})
         assert time.perf_counter() - t < 1.0
         assert abs(rec["stats"]["ratio"] - 1.4) < 0.01
+
+
+def test_balance_weights_and_import():
+    """Step 16: each cell can count w times (its blend share), and an import moves the balance."""
+    import numpy as np
+    from grdx.design import balance
+    r = np.linspace(-1, 1, 201)
+    h = balance(r, 1.3)
+    cut, fill = np.maximum(r - h, 0).sum(), np.maximum(h - r, 0).sum()
+    assert abs(cut - 1.3 * fill) < 1e-4
+    w = np.where(np.arange(201) < 20, 4.0, 1.0)            # the low cells carry a blend
+    h = balance(r, 1.3, imp=5.0, w=w)
+    cut, fill = (w * np.maximum(r - h, 0)).sum(), (w * np.maximum(h - r, 0)).sum()
+    assert abs(cut - 1.3 * fill + 5.0) < 1e-4
+    assert balance(r, 1.3, imp=1e4) > r.max()             # a huge import lifts it above the ground

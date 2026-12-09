@@ -48,7 +48,7 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       10 cm step shows. Cut/fill colours, the section outline and drains on it. Bundle any library
       (no web at runtime).
 
-- [ ] **16. Cut : fill counts the blend** (Drew, 2026-12-10). Found: S3 balanced at 1.3 inside the outline
+- [x] **16. Cut : fill counts the blend** (Drew, 2026-12-10). Found: S3 balanced at 1.3 inside the outline
       (6,590 / 5,069), but its 40 m blend cut 3,291 and filled 134, so the job had 3,117 m³ to take
       away. By default the section's balance must include its blend: section + blend cut = ratio ×
       (section + blend fill), with Import on top as now. Simple way first: solve, work out the blend,
@@ -77,6 +77,11 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 - **Drew check:** is the "Show grid" button (section heights before a design) still wanted?
 
 ## Handover notes
+
+**Step 16 (2026-12-10).** `Api._solve`: the blend is in the solve. Each section cell counts (1 + band cells leaning on it) in the balance row and the cost (`blend.edge_share`, `mult` in `lpgrid._stage`, `w` in `design.balance`); then the real band is measured and the leftover goes in as an import (`_blend_m3`). Variable/Drain: a 20 m pass first for the band widths, one fine solve, then a level lift of ≤ 1 cm (`nudge`) instead of a second solve. Saved as `rec["blend_bal"]` (ratio, rounds, lift_mm). Tick "Balance with the blend" (`bBal`); with it on, changing the blend re-solves. Stats bar and report say "S3 + blend at 1.30 · in balance".
+WPN copy: S3 now 7,075 / 5,433 = 1.30 with blend (was 9,881 / 5,203, take away 3,117), 3.0 s. Temp 50 ha square: Variable 5 m 8.1 s (old way 7.6), Drain 6.2 s, 20 m previews 0.3 s. Tests 89 pass (`lpx` one still fails, old). Selftest OK.
+Gotcha (old, not fixed): S3's own settings (Max cut 0.1) say "no design fits" on the 20 m preview grid; the full 5 m solve is fine. Drew's real S3 keeps its old design until he re-solves it.
+Files: app.py (`_solve`, `set_blend`), grdx/blend.py, design.py, lpgrid.py, whynot.py, report.py, ui/app.html, tests/test_design.py.
 
 **Step 14 (2026-12-10).** Smooth / Max cut / Max fill sliders: right end = off (`SL`, `slTo`, `slFrom`). Reset limits button (`bLpReset`, one event). ⓘ Explain shows a `.help` line under each setting (on by default, kept in localStorage). Height, Import, Knots, Hold under "More limits" (opens itself when one is set). Why-not adds "Turn Smooth off" and scrolls into view; lpgrid's no-fit message no longer says "more smoothing".
 Drew's S3 "no fit" was Smooth = 0; headless Chrome: Smooth 0 → fixes offered → Turn Smooth off solves; Reset clears max cut 0.01 and solves. Tests 88 pass (`lpx_matches_ezigrade` still fails, old). Files: ui/app.html, grdx/whynot.py, grdx/lpgrid.py.

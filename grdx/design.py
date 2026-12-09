@@ -38,12 +38,20 @@ def _uv(g: Grid, ref, bearing):
     return de * np.sin(t) + dn * np.cos(t), de * np.cos(t) - dn * np.sin(t)
 
 
-def balance(r: np.ndarray, ratio: float) -> float:
-    """r = natural − plane-without-h at each cell. Returns h with Σcut = ratio·Σfill (equal cells)."""
+def balance(r: np.ndarray, ratio: float, imp: float = 0.0, w=None) -> float:
+    """r = natural − plane-without-h at each cell. Returns h with Σcut − ratio·Σfill = −imp (equal cells;
+    imp in cell units, + = bring in). imp 0 is the plain cut = ratio × fill. w: each cell counts w times
+    (1 + its share of the edge blend, step 16)."""
     if ratio <= 0:
         raise ValueError("Cut/fill ratio must be above 0")
-    f = lambda h: np.maximum(r - h, 0).sum() - ratio * np.maximum(h - r, 0).sum()
-    return brentq(f, r.min() - 1.0, r.max() + 1.0, xtol=1e-7)   # f falls as h rises: one root
+    w = 1.0 if w is None else w
+    f = lambda h: (w * np.maximum(r - h, 0)).sum() - ratio * (w * np.maximum(h - r, 0)).sum() + imp
+    lo, hi = r.min() - 1.0, r.max() + 1.0
+    while f(lo) < 0:                     # a big import or export can push h past the ground
+        lo -= 2 * (hi - lo)
+    while f(hi) > 0:
+        hi += 2 * (hi - lo)
+    return brentq(f, lo, hi, xtol=1e-7)   # f falls as h rises: one root
 
 
 def best_grades(g: Grid, ref, bearing) -> tuple[float, float]:
@@ -80,7 +88,9 @@ def solve(surf: Surface, coords, settings: dict | None = None) -> tuple[dict, Gr
         raise ValueError(f"Unknown method {s['method']}")
     u, v = _uv(g, ref, bearing)
     tilt = -main * u - cross * v
-    h = balance((g.z - tilt)[m], ratio)
+    bw = s.get("_blend_w")
+    h = balance((g.z - tilt)[m], ratio, float(s.get("_blend_m3") or 0) / spacing ** 2,
+                None if bw is None else 1.0 + np.asarray(bw, float))
     design = np.where(m, h + tilt, np.nan)
     rec = {"method": s["method"], "bearing": round(bearing, 3), "auto_bearing": auto, "main_pct": round(main * 100, 5),
            "cross_pct": round(cross * 100, 5), "ratio": ratio, "spacing": spacing,

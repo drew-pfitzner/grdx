@@ -30,7 +30,8 @@ def _rng(a, b):
 
 # ---------- Table ----------
 
-def section_row(s: dict) -> dict:
+def section_row(s: dict, bst: dict | None = None) -> dict:
+    """bst: the section's blend stats; with the balance counting the blend (step 16) the in/out is for both."""
     rec = s.get("design")
     row = {"id": s["id"], "name": s["name"], "kind": "section", "ha": s.get("ha"), "locked": bool(s.get("locked"))}
     if not rec:
@@ -72,12 +73,19 @@ def section_row(s: dict) -> dict:
     imp = float(rec.get("import_m3") or 0)
     short = r * st["fill_m3"] - st["cut_m3"]          # + = the fill wants more than the cut gives
     io = []
+    both = bool(bst) and (rec.get("blend_bal") or {}).get("on")
+    if both:
+        c, f = st["cut_m3"] + bst["cut_m3"], st["fill_m3"] + bst["fill_m3"]
+        short = r * f - c
+        io.append(f"{s['name']} + blend at {c / f:.2f}" if f else f"{s['name']} + blend")
     if borrow:
         io.append(f"borrow {borrow:,}")
     if imp:
         io.append(f"import set {imp:+,.0f}")
-    if abs(short) >= max(10.0, 0.005 * st["cut_m3"]):
+    if abs(short) >= max(10.0, 0.005 * (c if both else st["cut_m3"])):
         io.append(f"bring in {short:,.0f}" if short > 0 else f"export {-short:,.0f}")
+    elif both:
+        io.append("in balance")
     return {**row, "ha": st["ha"], "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"], "net_m3": st["net_m3"],
             "ratio": st["ratio"], "m3_ha": st["m3_ha"], "max_cut": st["max_cut"], "max_fill": st["max_fill"],
             "slope": slope, "in_out": " · ".join(io) or "balanced", "settings": " · ".join(bits),
@@ -111,6 +119,7 @@ def drain_row(d: dict, ratio: float = 1.4) -> dict:
 def blend_row(s: dict, st: dict) -> dict:
     """A section's edge blend (step 10) as its own line, under the section. Counts in the job totals."""
     r = float((s.get("design") or {}).get("ratio") or 1.4)
+    both = ((s.get("design") or {}).get("blend_bal") or {}).get("on")
     bits = [f"blend {_f(st['dist'], 0)} m", f"max {_f(st['max_pct'], 2)} %" if st.get("max_pct") else "no max grade",
             f"widest {_f(st['width_max'], 0)} m", f"step at edge up to {_f(st['edge_step_max'])} m",
             f"steepest cell to cell {_f(st['grade_max'], 2)} % (with the section's own changes along the edge)"]
@@ -118,7 +127,7 @@ def blend_row(s: dict, st: dict) -> dict:
             "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"], "net_m3": st["net_m3"],
             "ratio": round(st["cut_m3"] / st["fill_m3"], 3) if st["fill_m3"] else None,
             "m3_ha": round(st["cut_m3"] / st["ha"]) if st["ha"] else 0, "max_cut": None, "max_fill": None,
-            "slope": f"leans ≤ {_f(st['lean_max'], 2)} % back to natural", "in_out": "in the job balance",
+            "slope": f"leans ≤ {_f(st['lean_max'], 2)} % back to natural", "in_out": f"in {s['name']}'s balance" if both else "on top, in the job balance",
             "settings": " · ".join(bits), "stale": False, "_need": r * st["fill_m3"], "_borrow": 0, "_imp": 0}
 
 
@@ -126,7 +135,7 @@ def build(sections: list[dict], drains: list[dict], project: str = "", blends: d
     """The whole report as plain data: rows + totals. blends: {section id: blend stats} (step 10)."""
     rows = []
     for s in sections:
-        rows.append(section_row(s))
+        rows.append(section_row(s, (blends or {}).get(s["id"])))
         if (blends or {}).get(s["id"]) and not rows[-1].get("none"):
             rows.append(blend_row(s, blends[s["id"]]))
     rows += [drain_row(d) for d in drains]

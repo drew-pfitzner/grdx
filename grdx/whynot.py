@@ -39,7 +39,7 @@ def _elastic(ctx: dict, cats: set[str], sample: bool = False):
     it under-reads max cut, so the fix itself comes from a solve on every cell)."""
     A, lo, hi = ctx["rows"]
     tags, B, z, ii, jj, ks, sp, K = ctx["tags"], ctx["B"], ctx["z"], ctx["ii"], ctx["jj"], ctx["ks"], ctx["sp"], ctx["K"]
-    zl, zh, mc, mf, ratio, imp = ctx["lim"]
+    zl, zh, mc, mf, ratio, imp = ctx["lim"][:6]
     n = len(z)
     step = max(2, int(round(ks / sp / 2))) if sample and n > TWO_STAGE_MIN else 1
     keep = (ii % step == 0) & (jj % step == 0)

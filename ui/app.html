@@ -253,6 +253,8 @@
       <div class="help">Dirt dug ÷ dirt placed. 1.3 digs 30 % extra, because placed dirt settles.</div>
       <div class="ctl2"><label title="Outside the outline the design eases back to natural over this band, so there's no step at the edge. Inside another designed section it stops.">Blend</label><input type="number" id="bDist" step="5" min="0" value="20" title="Blend distance, m (0 = off)" placeholder="m"><input type="number" id="bMax" step="0.1" min="0" value="1" title="Steepest the blend may lean away from natural, %. A big step at the edge makes the band wider (up to 5 × the distance). Blank = no limit" placeholder="max %"></div>
       <div class="help">Outside the outline the ground eases back to natural over this many metres, no steeper than the %, so the edge has no step. 0 = off.</div>
+      <div class="row2"><label class="hint" title="On: the blend's dirt counts in this section's cut : fill, so section + blend come out at the ratio. Off: the section balances by itself and the blend's dirt is on top"><input type="checkbox" id="bBal" checked> Balance with the blend</label></div>
+      <div class="help">On: section + blend come out at the cut : fill. Off: only the section does, and the blend's dirt is extra to bring in or take away.</div>
       <div id="lpBox">
         <div class="row2"><span class="hint">Limits · a blank box = no limit</span><button id="bLpReset" class="mini" title="Clear every limit back to the start settings and solve">Reset limits</button></div>
         <div class="help">Each limit makes a design harder to find. If “no design fits”, loosen one or press Reset limits.</div>
@@ -811,7 +813,8 @@ function settingsFromUI(method) {
   return {method: method || DZ?.design.method || 'bestfit', main_pct: +$('nMain').value, cross_pct: +$('nCross').value,
           bearing: $('bAuto').classList.contains('on') || b === '' ? null : +b,
           ratio: +$('nRatio').value || 1.4, spacing: +$('dSpacing').value || 5, ...lpFromUI(),
-          drain_min: $('lDrain').value === '' ? 0.02 : +$('lDrain').value, exits: EXITS, blend: blendFromUI()};
+          drain_min: $('lDrain').value === '' ? 0.02 : +$('lDrain').value, exits: EXITS, blend: blendFromUI(),
+          blend_bal: $('bBal').checked};
 }
 // Edge blend (step 10): saved with the design. Changing it on a saved design is one event, no re-solve.
 const blendFromUI = () => ({dist: Math.max(0, +$('bDist').value || 0), max_pct: $('bMax').value.trim() === '' ? null : +$('bMax').value});
@@ -819,18 +822,20 @@ function putBlend(d) {
   const b = d ? (d.blend || {dist: 0, max_pct: 1}) : {dist: 20, max_pct: 1};   // a design from before blends: off
   if (document.activeElement !== $('bDist')) $('bDist').value = b.dist;
   if (document.activeElement !== $('bMax')) $('bMax').value = b.max_pct ?? '';
+  $('bBal').checked = !(d && d.blend_bal && d.blend_bal.on === false);
 }
 async function setBlend() {
   const s = sel(); if (!s || !s.design || s.design.stale) return;
   const t = performance.now();
-  const r = await pywebview.api.set_blend(s.id, blendFromUI(), true);
+  if ($('bBal').checked && isLP(s.design.method)) { $('dState').className = ''; $('dState').textContent = 'Solving the full grid…'; }
+  const r = await pywebview.api.set_blend(s.id, blendFromUI(), true, $('bBal').checked);
   if (!r.ok) { flash(r.msg); return; }
   DZ = r; DZ.sid = s.id; DZ.ms = Math.round(performance.now() - t); DZ.saved = true;
   DZ.lim = Math.max(0.05, Math.min(0.5, Math.max(r.design.stats.max_cut, r.design.stats.max_fill)));
   DZ.cell = new Map(r.idx.map((c, k) => [c, k]));
   setSecs(await pywebview.api.sections()); renderDesign(); draw();
 }
-for (const id of ['bDist', 'bMax']) $(id).onchange = setBlend;
+for (const id of ['bDist', 'bMax', 'bBal']) $(id).onchange = setBlend;
 const isLP = m => m === 'lp' || m === 'drain';
 let EXITS = null, placeExit = false;      // exits: null = natural (found by the solver), else the ones you placed
 const LP_IDS = {main_min: 'lMainMin', main_max: 'lMainMax', cross_min: 'lCrossMin', cross_max: 'lCrossMax', smooth: 'lSmooth',
@@ -947,12 +952,21 @@ function designStats() {
   el.innerHTML = cell('Area', `${t.ha.toFixed(2)} ha`) +
     cell('Cut', f(t.cut_m3) + ' m³', '#ff8a7a') + cell('Fill', f(t.fill_m3) + ' m³', '#7fb0ff') +
     cell('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + cell('Net', (t.net_m3 > 0 ? '+' : '') + f(t.net_m3) + ' m³') +
+    balCell(d, t, b, cell, f) +
     (b ? cell('Blend', `${f(b.cut_m3)} / ${f(b.fill_m3)} m³`, '') + cell('Blend lean', `≤ ${b.lean_max.toFixed(2)} % · ${b.width_max} m`,
       b.max_pct && b.lean_max > b.max_pct + 0.01 ? '#f0c050' : '') : '') +
     cell('Per ha', f(t.m3_ha) + ' m³') + cell('Max cut', t.max_cut.toFixed(3) + ' m') + cell('Max fill', t.max_fill.toFixed(3) + ' m') +
     (t.edge_cells ? cell('Past survey', `<span style="color:#f0c050">${t.edge_cells} cells</span>`) : '') +
     (DZ.check?.ok !== undefined ? cell('Drains', DZ.check.ok ? '✓ every cell' : `${f(DZ.check.stuck_m2)} m² don't`, DZ.check.ok ? '#6fd08c' : '#ff6b5a') : '') +
     (DZ.check ? cell('Ponds', DZ.check.ponds ? `${DZ.check.ponds} · ${f(DZ.check.pond_m3)} m³` : 'none', DZ.check.ponds ? '#7fb0ff' : '') : '');
+}
+// Step 16: does section + blend come out at the ratio? (import on top). Same 10 m³ / 0.5 % as the report.
+function balCell(d, t, b, cell, f) {
+  const r = d.ratio || 1.4, short = r * t.fill_m3 - t.cut_m3 - (+d.import_m3 || 0);
+  const ok = Math.abs(short) < Math.max(10, 0.005 * t.cut_m3);
+  const who = b ? (d.blend_bal && d.blend_bal.on ? ' with blend' : ' (blend on top)') : '';
+  return cell('Balance' + who, ok ? `in balance at ${r}` : short > 0 ? `bring in ${f(short)} m³` : `take away ${f(-short)} m³`,
+              ok ? '#6fd08c' : '#f0c050');
 }
 function drawDesign() {
   const Z = GH ? GH.cf : (cfOn() ? DZ : null);

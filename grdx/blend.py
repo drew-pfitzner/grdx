@@ -152,3 +152,25 @@ def band(g, f: Field, fields: list[Field], designed: list, on_survey) -> dict:
           "grade_max": round(float(gr.max()), 3) if gr.size else 0.0,
           "grade_p99": round(float(np.percentile(gr, 99)), 3) if gr.size else 0.0}
     return {"e": E[m][live], "n": N[m][live], "dz": dz[live], "tot": tot[live], "stats": st}
+
+
+def edge_share(g, coords, natural, b: dict, others: list[Field], designed: list, on_survey, like: Field | None = None):
+    """Plan 3, step 16: how many band cells each section cell carries, so the balance can count the blend.
+    The band's dirt is w × Δ, Δ = the step at the nearest point on the outline, which is about the
+    nearest section cell's cut (+) or fill (−). So a cell's share = Σ w (own part, after overlaps) of the
+    band cells that lean on it, in cells. like: take the band widths from this field (the real Δ widens
+    the band where the step is big); without it the band is `dist` wide all round.
+    Returns one number per section cell (g.mask order)."""
+    f = Field(coords, lambda e, n: natural(e, n) + 1.0, natural, {"dist": b["dist"], "max_pct": None})
+    if like is not None:
+        f.W, f.wmax = like.W, like.wmax
+    bd = band(g, f, list(others) + [f], designed, on_survey)
+    m = g.mask
+    out = np.zeros(int(m.sum()))
+    if not len(bd["e"]):
+        return out
+    _, ring = f.kd.query(np.column_stack([bd["e"] - f.e0, bd["n"] - f.n0]))
+    re, rn = ring_points(coords, 0.5)
+    _, cell = cKDTree(np.column_stack([g.e[m], g.n[m]])).query(np.column_stack([re, rn]))
+    np.add.at(out, cell[ring], -bd["dz"])           # dz = −share, share = own w (Δ = 1)
+    return out

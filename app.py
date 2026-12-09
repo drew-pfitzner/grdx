@@ -145,7 +145,7 @@ class Api:
                 if s.get("locked"):
                     raise ValueError(f"{s['name']} is locked. Unlock it to change it.")
                 st = self._exit_drain(s, settings or saved or {})
-                rec, g, d = plane.solve(self.surf, s["coords"], st)
+                rec, g, d = self._solve(s, st)
                 if st.get("exit_drain"):
                     rec["exit_drain"] = st["exit_drain"]
                     rec["shape_drain"] = "_floor" in st
@@ -163,14 +163,117 @@ class Api:
         except Exception as e:
             return _err(e)
 
-    def set_blend(self, sid, b, commit=False):
-        """Change only the edge blend of a saved design (step 10): no re-solve. commit = one event."""
+    def _solve(self, s, st):
+        """Solve, with the section's balance counting its edge blend (plan 3, step 16):
+        section + blend cut = ratio × (section + blend fill), import on top.
+        The blend hangs off the design's edge: its dirt is about each edge cell's cut or fill times the
+        band area leaning on it. So each cell counts (1 + its share) in the solver's balance (linear, one
+        solve). Then the real band is worked out; what the shares missed (a band widened by the lean cap,
+        overlaps) goes back in as an import, with shares from the real band, and it solves again: stop
+        within max(10 m³, 0.5 %), at most 3 solves. A Variable or Drain design on a fine grid gets the band's
+        widths from a quick 20 m pass first. st["blend_bal"] False = the old way."""
+        b = blend.settings(st)
+        st = {k: v for k, v in st.items() if k not in ("_blend_m3", "_blend_w")}
+        if not b or st.get("blend_bal", True) is False:
+            rec, g, d = plane.solve(self.surf, s["coords"], st)
+            if b:
+                rec["blend_bal"] = {"on": False}
+            return rec, g, d
+        t0 = time.perf_counter()
+        ratio, imp = float(st.get("ratio") or 1.4), float(st.get("import_m3") or 0)
+        nat = self._ground("natural")
+        others = [L for L in self._layers() if L["id"] != s["id"]]
+        surv = lambda e, n: on_survey(self.surf, e, n)
+        brg = st.get("bearing")
+        if st.get("auto_bearing") or brg in (None, ""):
+            brg = plane_fit(self.surf, s["coords"])["bearing"]
+        fields, polys = [L["field"] for L in others if L["field"]], [L["coords"] for L in others]
+
+        lp = st.get("method") in ("lp", "drain")
+        tol = lambda sc, c: max(10.0, 0.005 * (sc["cut_m3"] + c))
+
+        def measure(rec, g, d):
+            """The real band of this design: (how far out of balance, band cut, band fill, its field)."""
+            f = blend.Field(s["coords"], channel.grid_sampler(g, d), nat, b)
+            bd = blend.band(g, f, fields + [f], polys, surv)
+            a = g.spacing ** 2
+            c, fi = float(np.maximum(bd["dz"], 0).sum() * a), float(np.maximum(-bd["dz"], 0).sum() * a)
+            sc = rec["stats"]
+            return sc["cut_m3"] + c - ratio * (sc["fill_m3"] + fi) + imp, c, fi, f
+
+        def nudge(rec, g, d, off, w):
+            """A Variable design a little out: lift it all by a few mm, not another solve. A level shift keeps
+            every grade, and the drain rules with it. Up to 1 cm; None if it needs more or doesn't settle."""
+            dz = (g.z - d)[g.mask]
+            per_m = g.spacing ** 2 * float(((1 + w) * np.where(dz > 0, 1.0, ratio)).sum())  # m³ per m of lift
+            lift, best = 0.0, None
+            for _ in range(3):
+                lift += off / per_m
+                if abs(lift) > 0.01:
+                    return None
+                d2 = d + lift
+                r2 = {**rec, "stats": plane.stats(g, d2, ratio)}
+                off, c, fi, f = measure(r2, g, d2)
+                best = (off, r2, g, d2, c, fi, f)
+                if abs(off) <= tol(r2["stats"], c):
+                    r2["lift_mm"] = round(lift * 1000, 2)
+                    return best
+            return None
+
+        def run(st, like, most):
+            """Solve with shares (widths from `like`), correct, solve again… Returns (best, solves)."""
+            g0 = make_grid(self.surf, s["coords"], spacing=float(st.get("spacing") or 5), bearing=float(brg) % 360)
+            w, x, n, best = blend.edge_share(g0, s["coords"], nat, b, fields, polys, surv, like), 0.0, 0, None
+            while True:
+                rec, g, d = plane.solve(self.surf, s["coords"], {**st, "_blend_w": w, "_blend_m3": x})
+                n += 1
+                off, c, fi, f = measure(rec, g, d)
+                if best is None or abs(off) < abs(best[0]):
+                    best = (off, rec, g, d, c, fi, f)
+                if abs(off) <= tol(rec["stats"], c) or n >= most or g.mask.shape != g0.mask.shape:
+                    return best, n
+                if lp and g.mask.shape == g0.mask.shape:
+                    nb = nudge(rec, g, d, off, w)
+                    if nb:
+                        return nb, n
+                # what the shares say the band does at this design, against what it really does
+                w = blend.edge_share(g0, s["coords"], nat, b, fields, polys, surv, f)
+                dz = (g.z - d)[g.mask]
+                x = c - ratio * fi - float((w * (np.maximum(dz, 0) - ratio * np.maximum(-dz, 0))).sum() * g.spacing ** 2)
+
+        like = next((L["field"] for L in self._layers() if L["id"] == s["id"] and L["field"]), None)  # saved design
+        rounds = 0
+        if lp and float(st.get("spacing") or 5) < 20:
+            try:                       # a quick 20 m pass first: the band's real widths (the lean cap widens it)
+                (*_, like), rounds = run({**st, "spacing": 20.0}, like, 1)
+            except Exception:
+                pass
+        best, n = run(st, like, 3)
+        rounds += n
+        off, rec, g, d, c, fi, _ = best
+        sc = rec["stats"]
+        tc, tf = sc["cut_m3"] + c, sc["fill_m3"] + fi
+        rec["blend_bal"] = {"on": True, "rounds": rounds, "s": round(time.perf_counter() - t0, 2),
+                            "cut_m3": round(tc), "fill_m3": round(tf), "ratio": round(tc / tf, 3) if tf else None,
+                            "off_m3": round(off), **({"lift_mm": rec.pop("lift_mm")} if "lift_mm" in rec else {})}
+        return rec, g, d
+
+    def set_blend(self, sid, b, commit=False, bal=None):
+        """Change only the edge blend of a saved design (step 10). commit = one event.
+        bal (step 16): balance with the blend (None = as saved). When the balance counts the blend, a new
+        blend moves the balance, so it re-solves (as one design event). Otherwise the heights don't change."""
         try:
             s = self.secs.all()[sid]
             saved = s.get("design")
             if not saved or saved.get("stale"):
                 raise ValueError("Solve the section first, then set its blend")
+            was = (saved.get("blend_bal") or {}).get("on")
+            bal = (was is not False) if bal is None else bool(bal)
+            if (bal or was) and not saved.get("resets") and not s.get("locked"):
+                return self.design(sid, {**saved, "blend": blend.clean(b), "blend_bal": bal}, commit)
             rec = {**saved, "blend": blend.clean(b)}
+            if blend.settings(rec):
+                rec["blend_bal"] = {"on": False}
             g, d = plane.rebuild(self.surf, s["coords"], rec)
             if commit:
                 bb = rec["blend"]

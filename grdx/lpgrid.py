@@ -70,12 +70,13 @@ TRUST = 0.05            # m: how far knots may move from stage 1 in stage 2
 TWO_STAGE_MIN = 2000    # cells: below this one plain solve is quick enough
 
 
-def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None, trust=TRUST, xc=None):
+def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None, trust=TRUST, xc=None, mult=None):
     """One LP. Cells in `near` (or all, if near is None) get cut/fill variables X, Y. The rest are more than
     TRUST from grade and the knots can move at most TRUST, so their side (cut or fill) is fixed and their
     dirt is a straight line in the knot heights: it goes into the knot costs and the balance row, with
     no variables at all. xc = (cost, low, high) for every column (12b: drain floor columns have a price
-    and no height limits) in place of min_z/max_z. Returns (q, any knot pressed on the band)."""
+    and no height limits) in place of min_z/max_z. mult (per cell, 16): the cell's dirt counts this many
+    times, in the cost and the balance row (1 + its share of the edge blend: that dirt moves too). Returns (q, any knot pressed on the band)."""
     A, lo, hi = knot_rows
     nr, n = A.shape[0], len(z)
     near = np.ones(n, dtype=bool) if near is None else near
@@ -84,16 +85,19 @@ def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None
     rr = np.zeros(n) if r is None else r
     cutf, fillf = (~near) & (rr > 0), (~near) & (rr < 0)
     wc, wf = w * cutf, w * fillf
+    mb = np.ones(n) if mult is None else mult
+    bc, bf = wc * mb, wf * mb
     # fixed cells: cut = z − Bq, fill = Bq − z
-    cq = -(B.T @ wc) + (B.T @ wf)                            # knot costs
-    bal_q = -(B.T @ wc) - ratio * (B.T @ wf)                 # balance row, knot part
-    bal_c = float(wc @ z) + ratio * float(wf @ z)            # … and its constant (moved to the right side)
+    cq = -(B.T @ bc) + (B.T @ bf)                            # knot costs
+    bal_q = -(B.T @ bc) - ratio * (B.T @ bf)                 # balance row, knot part
+    bal_c = float(bc @ z) + ratio * float(bf @ z)            # … and its constant (moved to the right side)
     Bs, ws = B[S], w[S]
+    wb = ws * mb[S]
     I = sparse.identity(ns, format="csr")
     rows = [sparse.hstack([A, sparse.csr_array((nr, 2 * ns))]),
             sparse.hstack([Bs, I, -I]),
-            sparse.hstack([sparse.csr_array(bal_q[None, :]), sparse.csr_array(ws[None, :]),
-                           sparse.csr_array(-ratio * ws[None, :])])]
+            sparse.hstack([sparse.csr_array(bal_q[None, :]), sparse.csr_array(wb[None, :]),
+                           sparse.csr_array(-ratio * wb[None, :])])]
     rlo, rhi = [lo, z[S], [imp - bal_c]], [hi, z[S], [imp - bal_c]]
     inf = np.inf
     for lim, side, sign in ((mc, cutf, 1.0), (mf, fillf, -1.0)):      # max cut/fill on fixed cells near the limit
@@ -113,7 +117,7 @@ def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None
         qlo, qhi = np.maximum(qlo, band[0]), np.minimum(qhi, band[1])
     clo = np.concatenate([qlo, np.zeros(2 * ns)])
     chi = np.concatenate([qhi, cellv(mc, n)[S], cellv(mf, n)[S]])
-    c = np.concatenate([cq, ws, ws])
+    c = np.concatenate([cq, wb, wb])
     x, status, dual = _highs(c, clo, chi, M, np.concatenate(rlo), np.concatenate(rhi))
     if status != "optimal":
         if band is not None:
@@ -268,8 +272,10 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
         xc = (np.r_[np.zeros(K0), fl["cost"] / (sp * sp)],
               np.r_[np.full(K0, -np.inf if zl is None else zl), fl["lo"]],
               np.r_[np.full(K0, np.inf if zh is None else zh), fl["hi"]])
-    imp = -float(s["import_m3"] or 0) / (sp * sp)            # in cell units: Σ cut − ratio Σ fill = imp
-    lim = (zl, zh, mc, mf, ratio, imp)
+    # in cell units: Σ cut − ratio Σ fill = imp. _blend_m3 = what the edge blend leaves out of balance (16)
+    imp = -(float(s["import_m3"] or 0) + float(s.get("_blend_m3") or 0)) / (sp * sp)
+    bw = s.get("_blend_w")
+    lim = (zl, zh, mc, mf, ratio, imp, None if bw is None else 1.0 + np.asarray(bw, float))
     ii, jj = np.nonzero(m)
     t1 = time.perf_counter()
     extra, info = {}, {"n_hold": 0, "n_floor": 0}
@@ -348,7 +354,7 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
     every cell with the knots held near stage 1 (see the module notes). coarse=True stops after stage 1
     (drain-to-exit routing rounds). Cells in `always` (with their own height, 12a) are in stage 1 too,
     each counted once. Returns (q, LP solves)."""
-    zl, zh, mc, mf, ratio, imp = lim
+    zl, zh, mc, mf, ratio, imp, mult = lim
     n = len(z)
     rounds = 0
     step = max(2, int(round(ks / sp / 2)))                   # stage 1 samples every `step`-th cell (10 m for 20 m knots)
@@ -356,7 +362,7 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
         lat = (ii % step == 0) & (jj % step == 0)
         keep = lat | (always if always is not None else False)
         (q, _), rounds = _stage(knot_rows, B[keep], z[keep], np.where(lat[keep], step * step * 1.0, 1.0), None, None,
-                                zl, zh, sub(mc, keep), sub(mf, keep), ratio, imp, K, xc=xc), 1
+                                zl, zh, sub(mc, keep), sub(mf, keep), ratio, imp, K, xc=xc, mult=sub(mult, keep)), 1
         if coarse:
             return q, rounds
         for k in range(3):                                   # stage 2: every cell, knots within ±trust of q
@@ -367,7 +373,7 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
                 q = None
                 break
             qn, at_edge = _stage(knot_rows, B, z, np.ones(n), near, (q - tr, q + tr),
-                                 zl, zh, mc, mf, ratio, imp, K, r=r, trust=tr, xc=xc)
+                                 zl, zh, mc, mf, ratio, imp, K, r=r, trust=tr, xc=xc, mult=mult)
             rounds += 1
             if qn is None:                                   # the band was too tight: solve it whole
                 q = None
@@ -380,6 +386,6 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
     else:
         q = None
     if q is None:
-        q, _ = _stage(knot_rows, B, z, np.ones(n), None, None, zl, zh, mc, mf, ratio, imp, K, xc=xc)
+        q, _ = _stage(knot_rows, B, z, np.ones(n), None, None, zl, zh, mc, mf, ratio, imp, K, xc=xc, mult=mult)
         rounds += 1
     return q, rounds
