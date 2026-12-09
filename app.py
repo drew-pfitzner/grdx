@@ -1135,6 +1135,66 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    def _area3d(self, sid):
+        """The 3D view's box (E, N): the section out 60 m past its blend, or the whole survey."""
+        secs = self.secs.all()
+        if sid and sid in secs:
+            c = np.asarray(secs[sid]["coords"], float)
+            b = ((secs[sid].get("design") or {}).get("blend") or {}).get("dist") or 0.0
+            pad = float(b) + 60.0
+            return (*(c.min(axis=0) - pad), *(c.max(axis=0) + pad))
+        xy = self.surf.xy
+        return (*(xy.min(axis=0) + (self.surf.e0, self.surf.n0)), *(xy.max(axis=0) + (self.surf.e0, self.surf.n0)))
+
+    def rain(self, sid=None, storm=None, cells=60_000):
+        """Rain in 3D (plan 3, step 18): a storm on the ground shown, run as shallow water on a grid over
+        the 3D view's area (about `cells` cells). storm: mm_h and hours (or total_mm and hours), loss_mm_h
+        (soak-in), drain_h (hours after the rain), on = design | natural. Sends water depth per cell
+        every frame_s seconds (one byte each, see rain.decode), and what happened (rain.summary)."""
+        try:
+            import base64
+            from grdx import rain as rainmod
+            from grdx.surface import Grid
+            if not self.secs:
+                raise RuntimeError("Open a project first")
+            st = dict(storm or {})
+            hours = max(0.05, min(48.0, float(st.get("hours") or 1)))
+            mm_h = float(st["total_mm"]) / hours if st.get("total_mm") not in (None, "") else float(st.get("mm_h") or 25)
+            if mm_h <= 0 or mm_h > 500:
+                raise ValueError("Rain must be above 0 and at most 500 mm per hour")
+            loss = max(0.0, float(st.get("loss_mm_h") or 0))
+            drain_h = max(0.0, min(24.0, float(st.get("drain_h", 3) or 0)))
+            on = "natural" if st.get("on") == "natural" else "design"
+            key = (len(self.secs.log.events()), sid, on, round(mm_h, 3), hours, loss, drain_h, cells)
+            if getattr(self, "_rain", None) and self._rain[0] == key:
+                return self._rain[1]
+            t0 = time.perf_counter()
+            e_lo, n_lo, e_hi, n_hi = self._area3d(sid)
+            sp = max(2.0, math.ceil(math.sqrt((e_hi - e_lo) * (n_hi - n_lo) / cells) * 2) / 2)
+            nx, ny = int((e_hi - e_lo) // sp) + 1, int((n_hi - n_lo) // sp) + 1
+            E, N = np.meshgrid(e_lo + sp * np.arange(nx), n_lo + sp * np.arange(ny))
+            z = self.surf.height(E.ravel(), N.ravel()).reshape(E.shape)
+            mask = np.isfinite(z)
+            if on == "design":
+                fin, _, drs, _ = self._finished()
+                z[mask] = fin(E[mask], N[mask])
+                g = Grid((float(e_lo), float(n_lo)), 0.0, sp, nx, ny, E, N, z, mask, np.zeros_like(mask))
+                channel.carve(g, drs)
+            r = rainmod.storm(z, mask, sp, mm_h, hours, loss, drain_h)
+            xy = lambda i, j: [round(float(E[i, j] - self.surf.e0), 2), round(float(N[i, j] - self.surf.n0), 2)]
+            sm = rainmod.summary(r, mask, sp, xy)
+            out = {"ok": True, "x0": round(float(e_lo - self.surf.e0), 3), "y0": round(float(n_lo - self.surf.n0), 3),
+                   "spacing": sp, "nx": nx, "ny": ny, "on": on, "sid": sid, "ha": round(float(mask.sum()) * sp * sp / 1e4, 1),
+                   "storm": {"mm_h": round(mm_h, 2), "hours": hours, "total_mm": round(mm_h * hours, 1),
+                             "loss_mm_h": loss, "drain_h": drain_h},
+                   "frame_s": r["frame_s"], "nframes": int(len(r["frames"])), "t_rain": r["t_rain"], "t_end": r["t_end"],
+                   "frames": base64.b64encode(np.ascontiguousarray(r["frames"]).tobytes()).decode(),
+                   "summary": sm, "events": key[0], "seconds": round(time.perf_counter() - t0, 2)}
+            self._rain = (key, out)
+            return out
+        except Exception as e:
+            return _err(e)
+
     @staticmethod
     def _pack_tin(x, y, tris, val, shade, b64):
         return {"ok": True, "view": "natural", "points": len(x), "triangles": len(tris),
@@ -1185,6 +1245,9 @@ def main():
         print("satellite fit", f.get("resid_m"), "m · profile", p.get("length"), "m · prefs", sorted(api.prefs()))
         t = time.perf_counter(); rl = api.relief()
         print("surface", rl["ok"] and f'{rl["triangles"]:,} triangles', f"{time.perf_counter() - t:.1f} s")
+        t = time.perf_counter(); rn = api.rain(None, {"mm_h": 25, "hours": 1, "loss_mm_h": 5, "on": "natural"})
+        print("rain (numba, parallel)", rn["ok"] and f'{rn["nframes"]} frames, runs off {rn["summary"]["off_pct"]} %' or rn["msg"],
+              f"{time.perf_counter() - t:.1f} s")
         print("projects at", project.PROJECTS)
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,

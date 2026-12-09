@@ -63,7 +63,7 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       scope) and the pond list up the side panel, above Sections' detail; Fix a pond stays below.
       Think about the side panel's order generally: what's used most goes first. Keep it quick:
       water must not slow the map (reuse the 3D water fetch; one request per event).
-- [ ] **18. Rain in 3D** (Drew, 2026-12-10). Set a storm (mm per hour and how long it rains, or total
+- [x] **18. Rain in 3D** (Drew, 2026-12-10). Set a storm (mm per hour and how long it rains, or total
       mm; a soak-in loss, mm/h) and watch it run off the ground shown, in the 3D view: play, pause,
       a time slider, speed. A 2D shallow-water model on a grid (local inertial, numba), solved in
       Python first, then the frames sent to the view (water depth per cell every minute or so).
@@ -77,6 +77,11 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 - **Drew check:** is the "Show grid" button (section heights before a design) still wanted?
 
 ## Handover notes
+
+**Step 18 (2026-12-10).** `grdx/rain.py`: local-inertial shallow water (numba, parallel, 4 fused loops a step), edges let water out, soak-in as a loss; frames one byte a cell (depth 2 m·(b/255)²), ~150 a storm. `Api.rain(sid, storm)` runs on the 3D view's area (~60k cells, ≥ 2 m; finished ground has drains carved), cached per event/storm. 3D bar 🌧 Rain: mm/h + hours or total mm, soak-in, hours after; play/pause (space), time slider, ½–4×; water skin on plain earth, posts where it leaves; summary (ran off, soaked, standing, wet ≥ 1 h / 3 h, where it leaves and stands: click to look).
+WPN copy: S3 area 71 ha at 4 m, 1 h + 3 h: 5–7 s (40 mm/h 7.2 s); whole survey 624 ha at 12 m: 2.2 s; water in = out + stands + soaked (0 m³ off). Frame update 3 ms JS. App selftest runs rain: 2.0 s (6 s the first time, numba builds its cache). Tests 91 pass (`lpx` old).
+Gotcha: the shader now uses the vertex alpha (ponds a little lighter) and keeps the canvas opaque; the rain is dropped when the ground, area or job changes (Run again). Ids: `rAfter`, not `rDrain` (taken by Min fall).
+Files: grdx/rain.py, app.py (`rain`, `_area3d`, selftest), ui/app.html (3D rain), tests/test_rain.py.
 
 **Step 17 (2026-12-10).** 💧 Flow / ◯ Ponds chips in the top bar (`#wChips`, on by default; the old panel buttons are gone). `waterGet(scope, on)` caches one promise per scope/ground/event/settings, shared by the map and 3D (3D water now on by default too); natural over the whole survey is kept across events. Panel order: Sections list → paddock totals → Water (scope, lines ≥, ponds ≥, 5 ponds, ▸ more) → section detail → Drains → Features → Fix a pond → Report.
 Also: paddock totals now count each blend (`workflow.totals(blends=)`, as the report does): WPN copy S3 reads 7,075 / 5,433 · in balance. WPN copy: startup 1 water request, Design view +1, back to Natural 0 (0.1 s), 3D 0, an event +1. No JS errors; tests 89 pass (`lpx` old); selftest OK.

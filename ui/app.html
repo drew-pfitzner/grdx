@@ -28,6 +28,11 @@
   #v3bar { top:64px; left:12px; display:none; flex-wrap:wrap; gap:8px; align-items:center; max-width:calc(100% - 330px); }
   body.v3 #v3bar { display:flex; } #v3bar input[type=range] { width:110px; vertical-align:middle; accent-color:#f0c050; }
   #v3bar #v3Info { flex-basis:100%; font-variant-numeric:tabular-nums; }
+  #v3R { flex-basis:100%; display:none; flex-direction:column; gap:6px; } #v3R.open { display:flex; }
+  #v3R .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } #v3R input[type=number] { width:56px; }
+  #v3R input[type=range] { flex:1; min-width:160px; width:auto; } #v3RT { min-width:150px; font-variant-numeric:tabular-nums; }
+  #v3RSum { font-variant-numeric:tabular-nums; line-height:1.45; max-height:24vh; overflow:auto; }
+  #v3RSum a { color:#7cc4ff; cursor:pointer; text-decoration:underline dotted; }
   #hover span { color:var(--dim); display:inline-block; width:52px; }
   #msg { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); pointer-events:none; }
   .hint { color:var(--dim); font-size:11px; }
@@ -212,7 +217,24 @@
   <label class="hint" title="Stretch heights so small steps show. ×1 = true">Stretch ×<input type="range" id="v3Ex" min="1" max="50" step="1" value="10"><b id="v3ExN">10</b></label>
   <span class="seg" id="v3Area" title="How much ground to show"><button data-a="sec" title="The selected section and the ground round it, in more detail">Section</button><button data-a="job">Whole job</button></span>
   <button id="v3Wat" title="Flow lines and ponds on the ground shown (lines and pond depth as set in Water)">💧 Water</button>
+  <button id="v3Rain" title="Rain on the ground shown: set a storm and watch where it runs and stands">🌧 Rain</button>
   <button id="v3Low" title="Drop the camera low to look across the ground">Low</button><button id="v3Top" title="Look straight down">Top</button>
+  <div id="v3R">
+    <div class="row" title="The storm. Give mm per hour, or a total in mm (the total wins when set)">
+      Rain <input type="number" id="rMmH" value="25" min="1" max="500" step="1"> mm/h for <input type="number" id="rHours" value="1" min="0.1" max="48" step="0.25"> h
+      <span class="hint">or total</span> <input type="number" id="rTotal" placeholder="mm" min="1" step="1">
+      · Soak-in <input type="number" id="rLoss" value="5" min="0" step="1" title="How fast rain soaks into the ground, mm per hour"> mm/h
+      · then <input type="number" id="rAfter" value="3" min="0" max="24" step="0.5" title="Hours to keep watching after the rain stops"> h after
+      <button id="rRun" class="primary">Run</button>
+    </div>
+    <div class="row" id="rPlayRow" style="display:none">
+      <button id="rPlay" title="Play / pause (space)">▶</button>
+      <input type="range" id="rTime" min="0" max="1" step="0.01" value="0" title="Time since the rain started">
+      <span id="v3RT"></span>
+      <span class="seg" id="rSpeed" title="Speed: ×1 = one hour of storm in 10 s"><button data-s="0.5">½×</button><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
+    </div>
+    <div class="hint" id="v3RSum"></div>
+  </div>
   <div class="hint" id="v3Info">Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset</div>
 </div>
 <div class="card" id="mode"></div>
@@ -2538,7 +2560,8 @@ function v3Init() {
     void main() { vec3 c = uTint.a > 0.0 ? uTint.rgb : vC.rgb;
       float s = 1.0;
       if (uLit > 0.5) { vec3 n = normalize(vN); s = 0.42 + 0.58 * max(dot(n, normalize(vec3(-0.45, 0.55, 0.70))), 0.0); }
-      gl_FragColor = vec4(c * s, uA); }`));
+      float a = uA * (uTint.a > 0.0 ? 1.0 : vC.a); if (a < 0.01) discard;
+      gl_FragColor = vec4(c * s, a); }`));
   gl.linkProgram(pr); gl.useProgram(pr);
   V3.gl = gl; V3.pr = pr;
   V3.loc = {aPos: gl.getAttribLocation(pr, 'aPos'), aNrm: gl.getAttribLocation(pr, 'aNrm'), aCol: gl.getAttribLocation(pr, 'aCol'),
@@ -2546,7 +2569,8 @@ function v3Init() {
             uTint: gl.getUniformLocation(pr, 'uTint')};
   V3.buf = {fin: gl.createBuffer(), finN: gl.createBuffer(), nat: gl.createBuffer(), natN: gl.createBuffer(),
             col: gl.createBuffer(), idx: gl.createBuffer(), line: gl.createBuffer(), lineSel: gl.createBuffer(), lineDr: gl.createBuffer(),
-            wPos: gl.createBuffer(), wCol: gl.createBuffer(), fPos: gl.createBuffer()};
+            wPos: gl.createBuffer(), wCol: gl.createBuffer(), fPos: gl.createBuffer(),
+            rPos: gl.createBuffer(), rCol: gl.createBuffer(), rOut: gl.createBuffer()};
   return gl;
 }
 
@@ -2565,6 +2589,7 @@ async function v3Load() {                         // ask Python for the heights 
   r.lo = zs[Math.floor(zs.length * 0.02)]; r.hi = zs[Math.floor(zs.length * 0.98)]; r.mid = (r.lo + r.hi) / 2;
   r.cx = r.x0 + (r.nx - 1) * r.spacing / 2; r.cy = r.y0 + (r.ny - 1) * r.spacing / 2;
   V3.data = r; V3.sid = sid;
+  if (V3.R && (V3.R.sid !== sid || V3.R.events !== r.events)) v3RainClear('The ground or area changed: Run the rain again.');
   if (!v3Init()) return;
   v3Index(); v3Geom(); v3Colours();
   if (first) v3Reset();
@@ -2657,7 +2682,7 @@ function v3Geom() {
   const show = V3.show === 'nat' ? r.natZ : r.finZ;
   const [P, N] = v3Pos(show); put(b.fin, P); put(b.finN, N);
   if (V3.show === 'both') { const [P2, N2] = v3Pos(r.natZ); put(b.nat, P2); put(b.natN, N2); }
-  v3Lines(); v3WaterGeom();
+  v3Lines(); v3WaterGeom(); if (V3.R) v3RainOuts();
 }
 const V3RAMP = [[0, [59, 111, 182]], [0.25, [79, 157, 105]], [0.5, [184, 196, 106]], [0.75, [217, 163, 91]], [1, [181, 101, 74]]];
 function v3Ramp(t) {
@@ -2728,24 +2753,31 @@ function v3Draw() {
   const dpr = devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   gl.viewport(0, 0, W, H); gl.clearColor(0.08, 0.094, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);   // the canvas stays opaque
   const L = V3.loc, B = V3.buf, it = gl.UNSIGNED_INT;
   V3.mvp = v3Mvp(); gl.uniformMatrix4fv(L.uM, false, V3.mvp);
   const attr = (loc, buf, size, type = gl.FLOAT, norm = false) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, 0, 0); };
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.idx);
   attr(L.aPos, B.fin, 3); attr(L.aNrm, B.finN, 3); attr(L.aCol, B.col, 4, gl.UNSIGNED_BYTE, true);
-  gl.uniform1f(L.uLit, 1); gl.uniform1f(L.uA, 1); gl.uniform4f(L.uTint, 0, 0, 0, 0);
+  gl.uniform1f(L.uLit, 1); gl.uniform1f(L.uA, 1);
+  if (V3.R) gl.uniform4f(L.uTint, 0.72, 0.66, 0.56, 1); else gl.uniform4f(L.uTint, 0, 0, 0, 0);   // plain earth under rain, so water shows
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
   gl.drawElements(gl.TRIANGLES, V3.nIdx, it, 0);
   gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1);
-  if (V3.nF || V3.nW) {                           // flow ribbons, then ponds (see-through)
+  if ((V3.nF || V3.nW) && !V3.R) {               // flow ribbons, then ponds (see-through); hidden while rain shows
     gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1); gl.uniform1f(L.uLit, 0);
     if (V3.nF) { attr(L.aPos, B.fPos, 3); gl.uniform4f(L.uTint, 0.36, 0.78, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, V3.nF); }
     if (V3.nW) { attr(L.aPos, B.wPos, 3); attr(L.aCol, B.wCol, 4, gl.UNSIGNED_BYTE, true); gl.uniform4f(L.uTint, 0, 0, 0, 0);
       gl.uniform1f(L.uA, 0.85); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, V3.nW); gl.depthMask(true);
       gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1); gl.uniform1f(L.uA, 1); }
     gl.uniform1f(L.uLit, 1);
+  }
+  if (V3.R && v3RainBuf()) {                      // rain: a water skin on the ground, see-through, shaded by depth
+    gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1); gl.uniform1f(L.uLit, 0);
+    attr(L.aPos, B.rPos, 3); attr(L.aCol, B.rCol, 4, gl.UNSIGNED_BYTE, true); gl.uniform4f(L.uTint, 0, 0, 0, 0);
+    gl.depthMask(false); gl.drawElements(gl.TRIANGLES, V3.nIdx, it, 0); gl.depthMask(true);
+    gl.disableVertexAttribArray(L.aCol); gl.vertexAttrib4f(L.aCol, 1, 1, 1, 1); gl.uniform1f(L.uLit, 1);
   }
   if (V3.show === 'both') {                       // natural as a see-through skin
     attr(L.aPos, B.nat, 3); attr(L.aNrm, B.natN, 3);
@@ -2755,7 +2787,7 @@ function v3Draw() {
   gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1);
   gl.uniform1f(L.uLit, 0); gl.uniform1f(L.uA, 1);
-  for (const [buf, n, c] of [[B.line, V3.nLine, [0.92, 0.92, 0.92]], [B.lineDr, V3.nDr, [0.3, 0.65, 1]], [B.lineSel, V3.nSel, [0.94, 0.75, 0.31]]]) {
+  for (const [buf, n, c] of [[B.line, V3.nLine, [0.92, 0.92, 0.92]], [B.lineDr, V3.nDr, [0.3, 0.65, 1]], [B.lineSel, V3.nSel, [0.94, 0.75, 0.31]], [B.rOut, V3.R ? V3.nRO : 0, [0.45, 0.9, 1]]]) {
     if (!n) continue;
     attr(L.aPos, buf, 3); gl.uniform4f(L.uTint, c[0], c[1], c[2], 1); gl.drawArrays(gl.LINES, 0, n);
   }
@@ -2784,7 +2816,7 @@ function v3Info(p) {
   if (!p) { el.textContent = tag + 'Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset'; return; }
   const n = v3H(r.natZ, p.x, p.y), f = v3H(r.finZ, p.x, p.y), d = f - n;
   el.textContent = tag + `Natural ${n.toFixed(3)} m · Finished ${f.toFixed(3)} m · ` +
-    (Math.abs(d) < 0.005 ? 'not touched' : d < 0 ? `cut ${(-d).toFixed(3)} m` : `fill ${d.toFixed(3)} m`) + v3WetAt(p);
+    (Math.abs(d) < 0.005 ? 'not touched' : d < 0 ? `cut ${(-d).toFixed(3)} m` : `fill ${d.toFixed(3)} m`) + (V3.R ? v3RainAt(p) : v3WetAt(p));
 }
 function v3WetAt(p) {
   const W = V3.W; if (!W || !V3.water) return '';
@@ -2793,6 +2825,137 @@ function v3WetAt(p) {
   const pd = W.ponds[W.pid[k] - 1];
   return ` · water ${(W.depth[k] * 100).toFixed(0)} cm (pond ${pd.id}: ${pd.volume_m3.toLocaleString()} m³)`;
 }
+
+// Rain in 3D (plan 3, step 18): Python runs the storm (Api.rain) and sends water depth per cell every
+// frame_s seconds, one byte each (depth = 2 m × (b/255)²). Here: a water skin on the 3D grid, played back.
+const RLUT = Float32Array.from({length: 256}, (_, b) => 2 * (b / 255) ** 2);
+const RS = {t: 0, play: false, speed: 1, last: 0};
+const rHM = s => { const m = Math.round(s / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+async function v3RainRun() {
+  if (!V3.data) return;
+  const on = V3.show === 'nat' ? 'natural' : 'design', btn = $('rRun');
+  const st = {mm_h: +$('rMmH').value, hours: +$('rHours').value, total_mm: $('rTotal').value === '' ? null : +$('rTotal').value,
+              loss_mm_h: +$('rLoss').value, drain_h: +$('rAfter').value, on};
+  btn.disabled = true; btn.textContent = 'Running…';
+  $('v3RSum').textContent = `Running the storm on the ${on === 'design' ? 'finished' : 'natural'} ground… (a few seconds)`;
+  const r = await pywebview.api.rain(V3.sid, st);
+  btn.disabled = false; btn.textContent = 'Run';
+  if (!r.ok) { $('v3RSum').textContent = r.msg; return; }
+  const s = atob(r.frames), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  r.F = u; delete r.frames; r.n = r.nx * r.ny;
+  V3.R = r; V3.RmapOf = null; V3.Rkey = null;
+  RS.t = 0; $('rTime').max = r.t_end; $('rTime').step = r.frame_s / 20; $('rPlayRow').style.display = '';
+  v3RainSum(); v3RainOuts(); v3RainPlay(true);
+}
+function v3RainClear(why) {
+  if (!V3.R) return;
+  V3.R = null; v3RainPlay(false); $('rPlayRow').style.display = 'none';
+  $('v3RSum').textContent = why || ''; v3Redraw();
+}
+function v3RainMap() {                             // each 3D vertex → its rain cell (nearest), -1 off the rain grid
+  const r = V3.data, R = V3.R, m = new Int32Array(r.nx * r.ny);
+  for (let j = 0; j < r.ny; j++) for (let i = 0; i < r.nx; i++) {
+    const ci = Math.round((r.x0 + i * r.spacing - R.x0) / R.spacing), cj = Math.round((r.y0 + j * r.spacing - R.y0) / R.spacing);
+    m[j * r.nx + i] = ci < 0 || cj < 0 || ci >= R.nx || cj >= R.ny ? -1 : cj * R.nx + ci;
+  }
+  V3.Rmap = m; V3.Rpos = new Float32Array(m.length * 3); V3.Rcol = new Uint8Array(m.length * 4);
+  const gl = V3.gl;                                // room on the card once; each frame only refills it
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.rPos); gl.bufferData(gl.ARRAY_BUFFER, V3.Rpos.byteLength, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.rCol); gl.bufferData(gl.ARRAY_BUFFER, V3.Rcol.byteLength, gl.DYNAMIC_DRAW);
+}
+function v3RainBuf() {                             // the water skin at time RS.t (blended between frames)
+  const r = V3.data, R = V3.R, gl = V3.gl; if (!R || !r) return false;
+  const gkey = `${V3.ex}|${V3.show}`, key = `${RS.t}|${gkey}`;
+  if (V3.RmapOf !== r) { v3RainMap(); V3.RmapOf = r; V3.Rg = null; }
+  if (V3.Rkey === key) return true;
+  const P = V3.Rpos, C = V3.Rcol, M = V3.Rmap, n = M.length;
+  if (V3.Rg !== gkey) {                            // x, y and the ground under the water: only when the view changes
+    const Z = V3.show === 'nat' ? r.natZ : r.finZ, ex = V3.ex, lift = 0.005 * ex;
+    V3.Rz = new Float32Array(n);
+    for (let j = 0, k = 0; j < r.ny; j++) for (let i = 0; i < r.nx; i++, k++) {
+      P[3 * k] = r.x0 + i * r.spacing - r.cx; P[3 * k + 1] = r.y0 + j * r.spacing - r.cy;
+      V3.Rz[k] = Number.isFinite(Z[k]) ? (Z[k] - r.mid) * ex + lift : 0;
+    }
+    V3.Rg = gkey;
+  }
+  const fl = Math.min(R.nframes - 1, RS.t / R.frame_s), f0 = Math.floor(fl), f1 = Math.min(R.nframes - 1, f0 + 1), a = fl - f0;
+  const A = R.F.subarray(f0 * R.n, (f0 + 1) * R.n), B = R.F.subarray(f1 * R.n, (f1 + 1) * R.n), G = V3.Rz, ex = V3.ex;
+  for (let k = 0; k < n; k++) {
+    const c = M[k];
+    const h = c < 0 ? 0 : RLUT[A[c]] * (1 - a) + RLUT[B[c]] * a;
+    P[3 * k + 2] = G[k] + h * ex;
+    const k4 = 4 * k;
+    if (h < 0.01) { C[k4 + 3] = 0; continue; }     // under 1 cm: a wet film, not shown
+    const d = h >= 0.5 ? 1 : Math.sqrt(h * 2);       // 1 cm faint and light, 50 cm+ deep blue
+    C[k4] = 130 - 105 * d; C[k4 + 1] = 205 - 115 * d; C[k4 + 2] = 255 - 25 * d; C[k4 + 3] = 30 + 215 * Math.min(1, d * 1.6);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.rPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, P);
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.rCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, C);
+  V3.Rkey = key; return true;
+}
+function v3RainOuts() {                            // a post at each place water leaves, height by its share
+  const r = V3.data, R = V3.R, gl = V3.gl; V3.nRO = 0; if (!R || !r) return;
+  const Z = V3.show === 'nat' ? r.natZ : r.finZ, tall = Math.max((r.nx - 1), (r.ny - 1)) * r.spacing * 0.06, out = [];
+  for (const o of R.summary.outs) {
+    let z = v3H(Z, o.xy[0], o.xy[1]); if (!Number.isFinite(z)) z = r.mid;
+    const x = o.xy[0] - r.cx, y = o.xy[1] - r.cy, b = (z - r.mid) * V3.ex, top = b + tall * (0.3 + 0.7 * Math.sqrt(o.share / 100));
+    for (const [dx, dy] of [[0, 0], [0.4, 0], [0, 0.4]]) out.push(x + dx, y + dy, b, x + dx, y + dy, top);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, V3.buf.rOut); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+  V3.nRO = out.length / 3;
+}
+function v3RainSum() {
+  const R = V3.R, S = R.summary, st = R.storm, n = v => Math.round(v).toLocaleString(), pc = v => `${Math.round(v / (S.rain_m3 || 1) * 100)} %`;
+  const go = (xy, txt) => `<a data-x="${xy[0]}" data-y="${xy[1]}">${txt}</a>`;
+  const outs = S.outs.length ? S.outs.map((o, k) => go(o.xy, `${k + 1}: ${n(o.m3)} m³ (${o.share} %)`)).join(' · ') : 'nowhere';
+  const spots = S.spots.length ? S.spots.map((p, k) => go(p.xy, `${k + 1}: ${p.ha} ha, ${p.deep_cm} cm deep, wet ${p.hours} h, ${n(p.m3_peak)} m³ at most`) +
+    (p.m3_end > 0 ? `, ${n(p.m3_end)} m³ still there` : ', gone by the end')).join('<br>') : 'none wet for 15 min or more';
+  $('v3RSum').innerHTML =
+    `<b>${st.total_mm} mm</b> (${st.mm_h} mm/h for ${st.hours} h) on ${R.ha} ha of ${R.on === 'design' ? 'finished' : 'natural'} ground = ${n(S.rain_m3)} m³ · ` +
+    `soaked in ${n(S.soak_m3)} (${pc(S.soak_m3)}) · <b>ran off ${n(S.off_m3)} m³ (${S.off_pct} %)</b> · ` +
+    `standing at the end ${n(S.stand_m3)} m³ on ${S.still_ha} ha · deepest ${S.deepest_cm} cm<br>` +
+    `Wet for 1 h or more: ${S.wet_ha['1 h']} ha · 3 h or more: ${S.wet_ha['3 h']} ha · ${R.spacing} m grid, ${R.seconds} s<br>` +
+    `<b>Leaves at</b> ${outs}<br><b>Stands</b> (click to look):<br>${spots}`;
+  $('v3RSum').querySelectorAll('a').forEach(a => a.onclick = () => {
+    const r = V3.data; V3.cam.tx = +a.dataset.x - r.cx; V3.cam.ty = +a.dataset.y - r.cy;
+    V3.cam.dist = Math.min(V3.cam.dist, Math.max(120, (r.nx + r.ny) * r.spacing * 0.15)); v3Draw();
+  });
+}
+function v3RainTime() {
+  const R = V3.R; if (!R) return;
+  $('rTime').value = RS.t;
+  $('v3RT').textContent = `${rHM(RS.t)} of ${rHM(R.t_end)} · ${RS.t < R.t_rain ? 'raining' : 'rain stopped'}`;
+}
+function v3RainPlay(on) {
+  RS.play = on && !!V3.R; $('rPlay').textContent = RS.play ? '⏸' : '▶';
+  if (!RS.play) return;
+  if (V3.R && RS.t >= V3.R.t_end) RS.t = 0;
+  RS.last = performance.now(); requestAnimationFrame(v3RainTick);
+}
+function v3RainTick(now) {
+  if (!RS.play || !V3.R || !V3.on) { RS.play = false; $('rPlay').textContent = '▶'; return; }
+  RS.t = Math.min(V3.R.t_end, RS.t + (now - RS.last) / 1000 * 360 * RS.speed); RS.last = now;
+  v3RainTime(); v3Draw();
+  if (RS.t >= V3.R.t_end) { v3RainPlay(false); return; }
+  requestAnimationFrame(v3RainTick);
+}
+function v3RainAt(p) {
+  const R = V3.R; if (!R) return '';
+  const ci = Math.round((p.x - R.x0) / R.spacing), cj = Math.round((p.y - R.y0) / R.spacing);
+  if (ci < 0 || cj < 0 || ci >= R.nx || cj >= R.ny) return '';
+  const f = Math.min(R.nframes - 1, Math.round(RS.t / R.frame_s)), h = RLUT[R.F[f * R.n + cj * R.nx + ci]];
+  return h < 0.01 ? ' · rain water under 1 cm' : ` · rain water ${(h * 100).toFixed(1)} cm`;
+}
+$('v3Rain').onclick = () => { const o = $('v3R').classList.toggle('open'); $('v3Rain').classList.toggle('on', o); if (!o) v3RainClear(); };
+$('rRun').onclick = v3RainRun;
+$('rPlay').onclick = () => v3RainPlay(!RS.play);
+$('rTime').oninput = () => { RS.t = +$('rTime').value; v3RainTime(); v3Draw(); };
+$('rTotal').oninput = () => { const t = +$('rTotal').value, h = +$('rHours').value; if (t > 0 && h > 0) $('rMmH').value = +(t / h).toFixed(1); };
+$('rMmH').oninput = () => { $('rTotal').value = ''; };
+document.querySelectorAll('#rSpeed button').forEach(b => b.onclick = () => {
+  RS.speed = +b.dataset.s; document.querySelectorAll('#rSpeed button').forEach(x => x.classList.toggle('on', x === b)); });
+addEventListener('keydown', e => { if (e.key === ' ' && V3.on && V3.R && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); v3RainPlay(!RS.play); } });
 
 function v3Open(on) {
   V3.on = on; document.body.classList.toggle('v3', on); $('b3d').classList.toggle('on', on);
@@ -2808,7 +2971,8 @@ function v3Btns() {
   $('v3ExN').textContent = V3.ex; $('v3Wat').classList.toggle('on', V3.water);
 }
 $('b3d').onclick = () => v3Open(!V3.on);
-document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns(); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); if (V3.water) v3Water(); } });
+document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns();
+  if (V3.R && (V3.show === 'nat') !== (V3.R.on === 'natural')) v3RainClear(`Rain was run on the ${V3.R.on === 'natural' ? 'natural' : 'finished'} ground: Run again for this one.`); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); if (V3.water) v3Water(); } });
 $('v3Wat').onclick = () => { V3.water = !V3.water; v3Btns(); v3Water(); };
 document.querySelectorAll('#v3Col button').forEach(b => b.onclick = () => { V3.col = b.dataset.c; v3Btns(); if (V3.data) { v3Colours(); v3Info(null); v3Draw(); } });
 document.querySelectorAll('#v3Area button').forEach(b => b.onclick = () => { V3.area = b.dataset.a; v3Btns(); v3Load(); });
