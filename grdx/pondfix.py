@@ -6,6 +6,10 @@ pond along that path, one 20 m ring at a time, solving each on the 20 m preview 
 fits your mode and limits. Fit to my limits: skip the drain, grow the section, or say it can't be done
 (the why-not fixes for the biggest section tried).
 
+On design (step 9d): the pond and the path are found on the finished ground (`ground`), the drain is
+fitted on the design, and a grown section keeps out of the designed sections (`avoid`) so designs never
+overlap. A pond inside a designed section can only take a drain; otherwise re-design that section.
+
 Nothing here is saved. The app turns an accepted answer into one event (a drain, or a section + design).
 """
 from __future__ import annotations
@@ -18,7 +22,7 @@ from scipy.sparse.csgraph import dijkstra
 
 from . import channel
 from .lpgrid import NoAnswer
-from .surface import Surface, make_grid, on_survey
+from .surface import Surface, inside, make_grid, on_survey
 from .water import Water
 
 FINE = 5.0               # grid for finding the pond and the path, m
@@ -37,11 +41,15 @@ def _num(v):
     return None if v in (None, "") else float(v)
 
 
-def _window(surf: Surface, pts, spacing: float, margin: float = MARGIN):
+def _window(surf: Surface, pts, spacing: float, margin: float = MARGIN, ground=None, drains=None):
     p = np.asarray(pts, float)
     lo, hi = p.min(0) - margin, p.max(0) + margin
     box = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]]
     g = make_grid(surf, box, spacing=spacing, bearing=0.0)
+    if ground is not None:                  # the finished ground: designs and drains in
+        z = ground(g.e[g.mask], g.n[g.mask])
+        g.z[g.mask] = np.where(np.isfinite(z), z, g.z[g.mask])   # off the survey: keep the nearest point's height
+        channel.carve(g, drains)            # drains narrower than a cell still let the water out
     h = spacing / 2                         # a cell counts only if all four corners are surveyed ground
     g.survey = g.mask.copy()
     for de, dn in ((-h, -h), (h, -h), (h, h), (-h, h)):
@@ -50,14 +58,14 @@ def _window(surf: Surface, pts, spacing: float, margin: float = MARGIN):
 
 
 def find_pond(g, e: float, n: float) -> dict:
-    """The pond at (or within 30 m of) the click, on natural."""
+    """The pond at (or within 30 m of) the click, on the window's ground (natural or finished)."""
     w = Water(g.z, g.mask, g.spacing, min_depth=WET)
     lab, ponds = w.ponds()
     d = np.hypot(g.e - e, g.n - n)
     near = np.where(lab > 0, d, np.inf)
     c = int(np.argmin(near))
     if not np.isfinite(near.flat[c]) or near.flat[c] > 30:
-        raise ValueError("No pond there. Click inside a blue pond (Water on natural shows them).")
+        raise ValueError("No pond there. Click inside a blue pond (turn on Ponding to see them).")
     p = dict(ponds[int(lab.flat[c]) - 1])
     p["mask"] = lab == lab.flat[c]
     i, j = p["deepest"]
@@ -112,11 +120,12 @@ def simplify(p: np.ndarray, tol: float) -> np.ndarray:
 
 # ---------- The cheap way: a drain cut ----------
 
-def try_drain(path: np.ndarray, pond: dict, lim: dict, base, name: str, into_drain: bool = False) -> dict:
+def try_drain(path: np.ndarray, pond: dict, lim: dict, base, name: str, into_drain: bool = False,
+              on: str = "natural") -> dict:
     """Best-fit drain from the pond floor along the path. ok = no deeper than drain_max and it comes out
     at the ground at the exit (or the exit is on a drain)."""
     rec = channel.new(path.round(3).tolist(), name)
-    rec["on"] = "natural"
+    rec["on"] = on
     rec["profile"].update(inlet_z=round(pond["floor"], 3), min_depth=0.0, min_grade=float(lim["drain_min"]))
     rec["source"] = "pond fix"
     try:
@@ -229,8 +238,15 @@ def drains_to(rec, g, d, pond_en, to, lim) -> str:
     return "" if miss <= 2 * g.spacing + 10 else f"the water leaves {miss:.0f} m from the exit"
 
 
+def _avoided(e, n, avoid) -> np.ndarray:
+    out = np.zeros(np.shape(e), bool)
+    for _, poly in avoid or ():
+        out |= inside(poly, e, n)
+    return out
+
+
 def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: dict, work=None,
-         spacing: float = PREVIEW, ring0: float = PREVIEW, ring_max: float | None = None) -> dict:
+         spacing: float = PREVIEW, ring0: float = PREVIEW, ring_max: float | None = None, avoid=None) -> dict:
     """Grow a section out from the pond along the path, a 20 m ring at a time, until a design solved on
     `spacing` fits. Rings start at ring0 (the accept step starts where the preview fitted)."""
     from .design import solve
@@ -250,7 +266,11 @@ def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: di
         d = np.minimum(d, np.hypot(g.e - x1 - t * dx, g.n - y1 - t * dy))
     tail = path[-1] - path[max(0, len(path) - 4)]
     ahead = ((g.e - to[0]) * tail[0] + (g.n - to[1]) * tail[1]) > 0
-    keep = g.survey & ~ahead                # never past the edge of the survey
+    over = np.zeros(g.mask.shape, bool)     # a cell touching a designed section (any corner) is out
+    h = PREVIEW / 2
+    for de, dn in ((-h, -h), (h, -h), (h, h), (-h, h)) if avoid else ():
+        over |= _avoided(g.e + de, g.n + dn, avoid)
+    keep = g.survey & ~ahead & ~over        # never past the survey, never over a design
     st = settings_for(mode, lim, pond, to, spacing)
     if work:
         st["_work"] = work
@@ -282,7 +302,7 @@ def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: di
 
 
 def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable", limits: dict | None = None,
-        base=None, work=None, into_drain: bool = False) -> dict:
+        base=None, work=None, into_drain: bool = False, ground=None, avoid=None, drains=None) -> dict:
     """The whole pond fix. Returns a preview (nothing saved):
     {"pond", "path", "fits", "how": "drain" | "section", "drain": {...} | "section": {...}, "tried", "whynot"?}"""
     t0 = time.perf_counter()
@@ -293,7 +313,8 @@ def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable"
     if mode not in ("plane", "variable", "drain"):
         raise ValueError(f"Unknown mode {mode}")
     to = (float(to[0]), float(to[1]))
-    g5 = _window(surf, [pond_en, to], FINE)
+    on = "natural" if ground is None else "design"
+    g5 = _window(surf, [pond_en, to], FINE, ground=ground, drains=drains)
     pond = find_pond(g5, float(pond_en[0]), float(pond_en[1]))
     if pond["mask"].flat[int(np.argmin(np.hypot(g5.e - to[0], g5.n - to[1])))]:
         raise ValueError("The exit is inside the pond. Click outside it, where the water should go.")
@@ -306,16 +327,22 @@ def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable"
     path[-1] = to
     if len(path) > 2 and np.hypot(*(path[-2] - path[-1])) < FINE:   # no stub leg at the exit
         path = np.delete(path, -2, axis=0)
-    base = base or (lambda e, n: surf.height(e, n))
+    base = base or ground or (lambda e, n: surf.height(e, n))
     pub = {k: pond[k] for k in ("id", "area_m2", "volume_m3", "max_depth", "level", "e", "n", "floor")}
-    out = {"pond": pub, "path": path.round(2).tolist(), "way": way, "mode": mode, "limits": lim}
+    out = {"pond": pub, "path": path.round(2).tolist(), "way": way, "mode": mode, "limits": lim, "on": on}
     if way == "suggest":
-        dr = try_drain(path, pond, lim, base, "Pond drain", into_drain)
+        dr = try_drain(path, pond, lim, base, "Pond drain", into_drain, on)
         out["drain_try"] = dr.get("why", "")
         if dr["ok"]:
             out.update(fits=True, how="drain", drain=dr, seconds=round(time.perf_counter() - t0, 2))
             return out
-    sec = grow(surf, pond, g5, path, to, mode, lim, work)
+    held = _avoided(g5.e[pond["mask"]], g5.n[pond["mask"]], avoid)
+    if held.mean() > 0.5:                   # the pond is in a designed section: a new section can't go there
+        k = [nm for nm, poly in avoid if inside(poly, g5.e[pond["mask"]], g5.n[pond["mask"]]).mean() > 0.25]
+        raise ValueError(f"This pond is inside {', '.join(k) or 'a designed section'}, so a new section can't "
+                         f"go over it. " + (out.get("drain_try") + " " if out.get("drain_try") else "")
+                         + "Use Suggest for a drain, or re-design that section (Drain to exit, with an exit here).")
+    sec = grow(surf, pond, g5, path, to, mode, lim, work, avoid=avoid)
     out.update(fits=sec["fits"], how="section", section=sec, tried=sec["tried"])
     if not sec["fits"] and mode != "plane":
         from .whynot import explain
@@ -325,16 +352,16 @@ def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable"
     return out
 
 
-def solve_full(surf: Surface, prev: dict, work=None) -> dict:
+def solve_full(surf: Surface, prev: dict, work=None, ground=None, avoid=None, drains=None) -> dict:
     """Accept a section preview: solve at 5 m from the ring that fitted on 20 m. If the 5 m design
     doesn't fit, grow up to MORE rings more (each a full solve). Returns grow()'s answer at 5 m."""
     sec, lim = prev["section"], prev["limits"]
     to = tuple(prev["path"][-1])
-    g5 = _window(surf, [(prev["pond"]["e"], prev["pond"]["n"]), to], FINE)
+    g5 = _window(surf, [(prev["pond"]["e"], prev["pond"]["n"]), to], FINE, ground=ground, drains=drains)
     pond = find_pond(g5, prev["pond"]["e"], prev["pond"]["n"])
     r0 = sec.get("ring_m", PREVIEW)
     out = grow(surf, pond, g5, np.asarray(prev["path"], float), to, prev["mode"], lim, work,
-               spacing=FINE, ring0=r0, ring_max=r0 + MORE * PREVIEW)
+               spacing=FINE, ring0=r0, ring_max=r0 + MORE * PREVIEW, avoid=avoid)
     if not out["fits"] and prev["mode"] != "plane":
         from .whynot import explain
         out["whynot"] = explain(surf, out["coords"], out["_st"])

@@ -73,3 +73,43 @@ def test_accept_is_one_event(tmp_path, surf):
     assert s["source"] == "pond fix" and s["design"]["method"] == "lp"
     assert (tmp_path / "history" / "grids" / s["design"]["grid"]).exists()
     assert S.undo() and sid not in S.all()
+
+
+# ---------- Step 9d: pond fix on the design ----------
+
+def test_on_design_finds_the_pond_on_the_finished_ground(surf):
+    # the finished ground: natural with a new 15 cm hollow dug 150 m west of the natural pond
+    def ground(e, n):
+        x, y = np.asarray(e) - 400150, np.asarray(n) - 6200300
+        return surf.height(e, n) - 0.15 * np.exp(-(x ** 2 + y ** 2) / (2 * 30 ** 2))
+    with pytest.raises(ValueError, match="No pond there"):
+        pondfix.fix(surf, (400150, 6200300), (400150, 6200500))          # not a pond on natural
+    r = pondfix.fix(surf, (400150, 6200300), (400150, 6200500), ground=ground)
+    assert r["on"] == "design" and r["fits"] and r["how"] == "drain"
+    assert r["drain"]["rec"]["on"] == "design"
+
+
+def test_on_design_never_grows_over_a_designed_section(surf):
+    with pytest.raises(ValueError, match="inside S9"):                    # pond inside a design: no section
+        pondfix.fix(surf, POND, DOWN, "fit", "variable", {"max_cut": 0.15}, ground=surf.height,
+                    avoid=[("S9", [[400200, 6200200], [400400, 6200200], [400400, 6200400], [400200, 6200400]])])
+    west = [[400000, 6200000], [400262, 6200000], [400262, 6200600], [400000, 6200600]]   # just west of the pond
+    r = pondfix.fix(surf, POND, DOWN, "fit", "variable", {"max_cut": 0.15}, ground=surf.height, avoid=[("S9", west)])
+    q = np.asarray(r["section"]["coords"])
+    assert r["fits"] and q[:, 0].min() >= 400262 - 1e-6                  # stops at the design's edge
+    free = pondfix.fix(surf, POND, DOWN, "fit", "variable", {"max_cut": 0.15}, ground=surf.height)
+    assert np.asarray(free["section"]["coords"])[:, 0].min() < 400262    # without it, it would have gone there
+
+
+def test_carve_cuts_a_narrow_drain_into_the_grid():
+    from types import SimpleNamespace
+    from grdx import channel
+    E, N = np.meshgrid(np.arange(0, 100, 5.0), np.arange(0, 100, 5.0))
+    z = np.where((N > 40) & (N < 60), 1.0, 0.0)                         # a bank across the middle
+    g = SimpleNamespace(e=E, n=N, z=z.copy(), mask=np.ones(z.shape, bool), spacing=5.0)
+    xs = {"ch": np.array([0.0, 100.0]), "e": np.array([52.0, 53.0]), "n": np.array([0.0, 100.0]),
+          "invert": np.array([0.2, -0.2])}                                # a drain line between cell centres
+    channel.carve(g, [({}, xs)])
+    bank = (N > 40) & (N < 60)
+    assert (g.z[bank].min() < 0.1) and (g.z[bank] < 1).sum() >= 3        # a way through the bank
+    assert (g.z <= z).all()                                              # only ever lowers

@@ -407,3 +407,22 @@ def grid_sampler(g, d):
         i = (de * np.cos(t) - dn * np.sin(t)) / g.spacing
         return ndimage.map_coordinates(full, [i.ravel(), j.ravel()], order=1, mode="nearest").reshape(np.shape(e))
     return f
+
+
+def carve(g, drs) -> None:
+    """Cut each drain's floor into a water grid, in place (step 9d). A drain is often narrower than a
+    grid cell, so sampling the ground can step right over it; this lowers every cell the drain line
+    crosses (sampled every half cell) to the drain's invert there, so water on the grid finds it.
+    drs: [(rec, xs)] as the app keeps them."""
+    if not drs or not g.mask.any():
+        return
+    from scipy.spatial import cKDTree
+    ii, jj = np.nonzero(g.mask)
+    tree = cKDTree(np.column_stack([g.e[ii, jj], g.n[ii, jj]]))
+    for _, xs in drs:
+        ch = np.asarray(xs["ch"], float)
+        c = np.append(np.arange(0.0, ch[-1], g.spacing / 2), ch[-1])
+        e, n, inv = (np.interp(c, ch, np.asarray(xs[k], float)) for k in ("e", "n", "invert"))
+        d, k = tree.query(np.column_stack([e, n]))
+        ok = d <= g.spacing * 0.75
+        np.minimum.at(g.z, (ii[k[ok]], jj[k[ok]]), inv[ok])

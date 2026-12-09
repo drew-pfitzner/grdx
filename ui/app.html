@@ -313,7 +313,7 @@
         <label>Min fall</label><input type="number" id="pfFall" value="0.05" step="0.01" min="0" title="% along the water's path"><span class="hint">%</span>
         <label>Drain ≤</label><input type="number" id="pfDrain" value="0.5" step="0.05" min="0" title="Deepest a drain cut may be (Suggest)"><span class="hint">m deep</span>
         <label>Grow ≤</label><input type="number" id="pfGrow" value="200" step="20" min="20" title="How far out from the pond and the path a section may grow"><span class="hint">m</span></div>
-      <button id="pfGo" title="Click a pond, then click where its water should go">Pick pond, then exit</button>
+      <button id="pfGo" title="Click a pond, then click where its water should go. On Natural it fixes natural ponds; on Design or Difference, the ponds left on the finished ground">Pick pond, then exit</button>
       <div id="pfOut" class="hint"></div>
       <div class="row2" id="pfAct" style="display:none"><button id="pfOk">Accept</button><button id="pfNo">Discard</button></div>
     </div>
@@ -1177,7 +1177,8 @@ function pfClick(p) {
 async function runPF() {
   if (!PF || !PF.to) return;
   pfBusy = true; PF.r = null; renderPF(); draw();
-  const pf = PF, r = await pywebview.api.pond_fix(toMGA([pf.pond])[0], toMGA([pf.to])[0], $('pfWay').value, $('pfMode').value, pfLimits());
+  const on = MAPV !== 'natural' ? 'design' : 'natural';      // fix the ponds the map shows
+  const pf = PF, r = await pywebview.api.pond_fix(toMGA([pf.pond])[0], toMGA([pf.to])[0], $('pfWay').value, $('pfMode').value, pfLimits(), on);
   if (PF !== pf) return;
   pfBusy = false; PF.r = r; renderPF(); draw();
 }
@@ -1190,7 +1191,7 @@ function renderPF() {
   if (!r) { el.innerHTML = PF.to ? '' : 'Pond picked. Now click the exit.'; return; }
   if (!r.ok) { el.innerHTML = `<span class="bad">${r.msg}</span>`; return; }
   const p = r.pond;
-  let h = `This pond: ${m3(p.volume_m3)} m³ over ${(p.area_m2 / 1e4).toFixed(2)} ha, ${(p.max_depth * 100).toFixed(0)} cm deep.<br>`;
+  let h = `This pond${r.on === 'design' ? ' (on the design)' : ''}: ${m3(p.volume_m3)} m³ over ${(p.area_m2 / 1e4).toFixed(2)} ha, ${(p.max_depth * 100).toFixed(0)} cm deep.<br>`;
   if (r.how === 'drain') {
     const d = r.drain.report;
     h += `<span class="ok">A drain cut will do it:</span> ${d.length_m} m long, ${d.depth_max.toFixed(2)} m deep at most, ` +

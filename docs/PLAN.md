@@ -224,6 +224,8 @@ are not published, so they are left out unless needed.
       from the triangles, with hill-shade, in place of the dots.
 - [x] **9c. Natural / Design / Difference maps (Drew, 2026-12-09).** Three map views; ponds follow the
       chosen ground and redraw after every change. Surface drawn as the survey's own triangles, not a grid.
+- [x] **9d. Pond fix on the design (Drew, 2026-12-09).** On Design/Difference, pond fix works on the
+      ponds left on the finished ground.
 
 ## Answered (Drew, 2026-12-09)
 
@@ -325,3 +327,8 @@ Any saved change (solve, drain, pond fix, undo) → `loadTimeline` hook sees a n
 Gotchas: on Natural the ponds never change (it's the raw survey). Edge triangles slope past a section outline (same as the .ezigrade). Pond fix still picks ponds on natural. Old 3 m raster `surface.relief` removed.
 Checked in headless Chrome against the real backend (WPN copy): all 3 views, zoom, undo auto-refresh.
 Files: app.py (`_finished`, `relief(view)`, `_pack_tin`, `water(on)`), grdx/surface.py (`tin_view`), ui/app.html, tests/test_mapview.py (3 new, 83 pass).
+
+**Step 9d (2026-12-09).** Pond fix follows the map: on Design/Difference it finds the pond and path on the finished ground, fits the drain on the design (`on: design`), and a grown section keeps out of designed sections (any cell corner touching one is out). A pond inside a designed section: Suggest gives a drain, else it says re-design that section.
+Fixed (old, also natural): a 2.5 m drain fell between 5 m water cells, so a drained pond still showed. `channel.carve` cuts each drain's floor into the water grid (Ponding and pond fix). WPN copy: the S1 pond (852 m³) gone after a 169 m drain; a pond outside S1 fixed by a section that stops at S1.
+Gotcha: a grown section can still leave a small puddle just outside its edge (4 m³ on WPN): fix it again on Design.
+Files: grdx/pondfix.py (`ground`, `avoid`, `drains`), grdx/channel.py (`carve`), app.py (`_pond_ground`, water carve), ui/app.html, tests/test_pondfix.py (3 new, 86 pass).

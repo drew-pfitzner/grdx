@@ -319,7 +319,9 @@ class Api:
             else:
                 g = make_grid(self.surf, self.secs.all()[scope]["coords"], spacing=sp)
             if on == "design" and self.secs:
-                g.z[g.mask] = self._finished()[0](g.e[g.mask], g.n[g.mask])
+                fin, _, drs, _ = self._finished()
+                g.z[g.mask] = fin(g.e[g.mask], g.n[g.mask])
+                channel.carve(g, drs)           # a drain narrower than a cell still lets the water out
             w = Water(g.z, g.mask, sp, min_depth=float(min_depth))
             lab, ponds = w.ponds()
             segs = w.lines(float(min_catch_ha) * 1e4)
@@ -342,8 +344,17 @@ class Api:
     def _rel(self, ring):
         return [[round(e - self.surf.e0, 2), round(n - self.surf.n0, 2)] for e, n in ring]
 
-    def pond_fix(self, pond, to, way="suggest", mode="variable", limits=None):
-        """pond, to = [E, N] (MGA). Suggest (drain cut first) or fit to my limits. Nothing is saved."""
+    def _pond_ground(self, on):
+        """Pond fix on design: {ground: finished, avoid: designed sections, drains, base: drain fit ground}."""
+        if on != "design":
+            return {"base": self._ground("natural")}
+        design, secs, drs, _ = self._finished()
+        return {"ground": design, "avoid": [(s["name"], s["coords"]) for s in secs], "drains": drs,
+                "base": self._ground("design")}
+
+    def pond_fix(self, pond, to, way="suggest", mode="variable", limits=None, on="natural"):
+        """pond, to = [E, N] (MGA). Suggest (drain cut first) or fit to my limits. Nothing is saved.
+        on = design: the pond is one on the finished ground (sections and drains in)."""
         try:
             if not self.secs:
                 raise RuntimeError("Open a project first")
@@ -356,15 +367,15 @@ class Api:
             for d in self.secs.drains().values():
                 _, de, dn, _ = channel.stations(d["path"], 2.0)
                 into |= bool(np.hypot(de - to[0], dn - to[1]).min() < 5)
-            res = pondfix.fix(self.surf, pond, to, way, mode, limits or {}, base=self._ground("natural"),
-                              work=self._work({"id": None, "coords": box}), into_drain=into)
+            res = pondfix.fix(self.surf, pond, to, way, mode, limits or {}, work=self._work({"id": None, "coords": box}),
+                              into_drain=into, **self._pond_ground(on))
             self._pond = res
             return {"ok": True, **self._pond_view(res)}
         except Exception as e:
             return _err(e)
 
     def _pond_view(self, res):
-        v = {k: res[k] for k in ("pond", "way", "mode", "limits", "fits", "how", "seconds") if k in res}
+        v = {k: res[k] for k in ("pond", "way", "mode", "limits", "fits", "how", "seconds", "on") if k in res}
         v["drain_try"] = res.get("drain_try", "")
         v["path_xy"] = self._rel(res["path"])
         v["pond_xy"] = self._rel([[res["pond"]["e"], res["pond"]["n"]]])[0]
@@ -400,7 +411,9 @@ class Api:
                 self._pond = None
                 return {**self.sections(), "result": {"drain": did}}
             box = res["section"]["coords"]
-            full = pondfix.solve_full(self.surf, res, work=self._work({"id": None, "coords": box}))
+            pg = self._pond_ground(res.get("on", "natural"))
+            pg.pop("base")
+            full = pondfix.solve_full(self.surf, res, work=self._work({"id": None, "coords": box}), **pg)
             if not full["fits"]:
                 return {"ok": True, "fits": False, "tried": full["tried"], "xy": self._rel(full["coords"]),
                         "whynot": self._fixes(full.get("whynot") or {})}
