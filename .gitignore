@@ -21,3 +21,7 @@ docs/mockup/wpn.json
 *.npz
 
 .DS_Store
+
+# Build (app path baked in, local only)
+packaging/home.txt
+packaging/icon.iconset/

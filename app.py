@@ -1,9 +1,13 @@
 """GRDX — native Mac window (pywebview). Run: .venv/bin/python app.py"""
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
+
+if getattr(sys, "frozen", False):          # GRDX.app: numba's compiled cache lives outside the bundle
+    os.environ.setdefault("NUMBA_CACHE_DIR", str(Path.home() / "Library/Caches/GRDX/numba"))
 
 import numpy as np
 import webview
@@ -22,9 +26,11 @@ from grdx import workflow
 from grdx import pondfix
 from grdx import report
 from grdx import export
+from grdx import prefs
+from grdx import profile as prof
 from grdx.surface import inside
 
-UI = Path(__file__).resolve().parent / "ui" / "app.html"
+UI = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "ui" / "app.html"
 READABLE = (".path", ".ezigrade", ".cdsdat")
 
 
@@ -691,6 +697,61 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    # ---------- Step 9: profile tool, satellite frame, presets / saved defaults ----------
+    def profile(self, path):
+        """Natural vs design along a drawn line (MGA). Design = sections over natural, drains cut in."""
+        try:
+            if not self.surf:
+                raise RuntimeError("Open a project first")
+            nat = self._ground("natural")
+            if not self.secs:
+                return {"ok": True, **prof.profile(path, nat, nat)}
+            ground, drs = self._ground("design"), []
+            for dr in self.secs.drains().values():
+                try:
+                    drs.append(self._drain_solve(dict(dr), False))
+                except Exception:
+                    pass
+
+            def design(e, n):
+                z = ground(e, n)
+                for rec, xs in drs:
+                    z = channel.burn(rec, xs, e, n, z)
+                return z
+            return {"ok": True, **prof.profile(path, nat, design)}
+        except Exception as e:
+            return _err(e)
+
+    def sat_frame(self, e_min, n_min, e_max, n_max, origin):
+        try:
+            return {"ok": True, **prof.sat_frame(e_min, n_min, e_max, n_max, origin)}
+        except Exception as e:
+            return _err(e)
+
+    def prefs(self):
+        return {"ok": True, **prefs.load(project.PREFS)}
+
+    def preset_save(self, name, settings, as_default=False):
+        try:
+            return {"ok": True, **prefs.put_preset(project.PREFS, name, settings, as_default)}
+        except Exception as e:
+            return _err(e)
+
+    def preset_delete(self, name):
+        return {"ok": True, **prefs.drop_preset(project.PREFS, name)}
+
+    def preset_default(self, name):
+        try:
+            return {"ok": True, **prefs.set_default(project.PREFS, name)}
+        except Exception as e:
+            return _err(e)
+
+    def pref_flag(self, key, value):
+        try:
+            return {"ok": True, **prefs.set_flag(project.PREFS, key, value)}
+        except Exception as e:
+            return _err(e)
+
     def sources(self):
         """The default project first, then every readable file in the survey folder."""
         out = [{"id": "project:WPN", "label": "WPN project (from .path)"}]
@@ -717,6 +778,21 @@ def main():
         for s in api.sources():
             r = api.load(s["id"])
             print(s["label"], r["summary"]["count"] if r["ok"] else r["msg"])
+        # the parts the .app could lose when packed: numba (water), HiGHS (LP), the step 9 calls
+        import time
+        api.load("project:WPN")
+        t = time.perf_counter()
+        w = api.water("survey", 20.0)
+        print("water (numba)", w["ok"] if w["ok"] else w["msg"], f"{time.perf_counter() - t:.1f} s")
+        from grdx import lpgrid
+        from scipy.optimize import linprog
+        lp = linprog([1, 1], A_ub=[[-1, -2]], b_ub=[-2], method="highs")
+        print("HiGHS", lp.status == 0 and round(lp.fun, 3), lpgrid.__name__, __import__("highspy").__name__)
+        s = api.pts.summary()
+        f = api.sat_frame(s["e_min"], s["n_min"], s["e_max"], s["n_max"], [s["e_min"], s["n_min"]])
+        p = api.profile([[s["e_min"] + 100, s["n_min"] + 100], [s["e_max"] - 100, s["n_max"] - 100]])
+        print("satellite fit", f.get("resid_m"), "m · profile", p.get("length"), "m · prefs", sorted(api.prefs()))
+        print("projects at", project.PROJECTS)
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,
                                    min_size=(1000, 650), background_color="#14181c")

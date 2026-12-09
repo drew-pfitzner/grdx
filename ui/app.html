@@ -157,6 +157,14 @@
   #prof .ph { display:flex; justify-content:space-between; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; gap:8px; white-space:nowrap; overflow:hidden; }
   #prof .ph b { color:var(--text); font-weight:600; }
   body.prof #stats, body.prof #legend { bottom:362px; }
+  #lp { left:12px; right:300px; bottom:150px; height:200px; display:none; flex-direction:column; gap:4px; padding:8px 10px; z-index:3; }
+  #lp canvas { flex:1; width:100%; min-height:0; }
+  #lp .ph { display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; gap:8px; white-space:nowrap; }
+  #lp .ph b { color:var(--text); font-weight:600; } #lp .ph button { padding:1px 7px; font-size:11px; }
+  body.lpon #stats, body.lpon #legend { bottom:362px; }
+  #satNote { font-size:10px; color:var(--dim); }
+  #preRow select { flex:1; min-width:0; } #preRow button, #preName button { padding:3px 8px; }
+  #preName { gap:5px; align-items:center; } #preName input[type=text] { flex:1; min-width:0; }
 </style>
 </head>
 <body>
@@ -166,6 +174,9 @@
 <div class="card" id="top">
   <b>GRDX</b>
   <select id="src"></select>
+  <button id="bProf" title="Draw a line across the map to see natural and design along it">📈 Profile</button>
+  <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
+  <span id="satNote" style="display:none">Imagery © Esri</span>
   <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
 </div>
 
@@ -197,6 +208,13 @@
         <button id="mPlane" title="You set the main and cross grade; height is set to balance cut and fill">Set slopes</button>
         <button id="mLP" title="The least dirt moved, within the limits you set: slopes, smoothing, max cut/fill, import">Variable</button>
         <button id="mDrain" title="No set bearing: every cell falls to an exit. The least dirt moved, within your limits">Drain</button></div>
+      <div class="row2" id="preRow"><select id="preSel" title="Pick a preset to use it on this section (one event)"></select>
+        <button id="preSave" title="Save these settings as a preset">Save…</button>
+        <button id="preDef" title="Make this preset the starting settings for sections with no design">★</button>
+        <button id="preDel" title="Delete this preset">✕</button></div>
+      <div class="row2" id="preName" style="display:none"><input type="text" id="preNm" placeholder="Preset name">
+        <label class="hint"><input type="checkbox" id="preAsDef"> ★</label><button id="preOk">Save</button></div>
+      <div class="hint" id="preHint"></div>
       <div class="ctl"><label>Main %</label><input type="range" id="rMain" min="-0.3" max="0.6" step="0.005"><input type="number" id="nMain" step="0.005"></div>
       <div class="ctl"><label>Cross %</label><input type="range" id="rCross" min="-0.3" max="0.3" step="0.005"><input type="number" id="nCross" step="0.005"></div>
       <div class="ctl"><label>Bearing °</label><button id="bAuto" title="Follow the natural fall">Auto</button><input type="number" id="nBear" step="1" min="0" max="360"></div>
@@ -328,6 +346,12 @@
   <div class="pc"><div class="ph"><span><b id="pTitle"></b> · long section · drag the blue line to hold a point, alt-click a point to let it go</span><span id="pInfo"></span></div><canvas id="pCv"></canvas></div>
   <div class="pc xs"><div class="ph"><span>Cross section <b id="xTitle"></b></span><span id="xInfo"></span></div><canvas id="xCv"></canvas></div>
 </div>
+<div class="card" id="lp">
+  <div class="ph"><span><b>Profile</b> · <span id="lpInfo"></span></span>
+    <span><span id="lpAt"></span> <button id="lpRe" title="Read the line again">↻</button> <button id="lpClose" title="Close">✕</button></span></div>
+  <div class="ph"><span><span style="color:#c8a26a">━</span> natural · <span style="color:#e6e9ec">━</span> design · <span style="color:#ff8a7a">■</span> cut · <span style="color:#7fb0ff">■</span> fill</span></div>
+  <canvas id="lpCv"></canvas>
+</div>
 <div class="card" id="tip"></div>
 
 <div class="card" id="legend">
@@ -374,13 +398,16 @@ function draw() {
   ctx.setTransform(r, 0, 0, r, 0, 0);
   ctx.fillStyle = '#14181c'; ctx.fillRect(0, 0, innerWidth, innerHeight);
   if (!D) return;
+  if (typeof drawSat === 'function') drawSat();
   const n = D.x.length, dot = Math.max(1.5, Math.min(6, view.s * 2.2));
+  ctx.globalAlpha = typeof SAT_ON !== 'undefined' && SAT_ON ? 0.55 : 1;
   for (let i = 0; i < n; i++) {
     const px = sx(D.x[i]), py = sy(D.y[i]);
     if (px < -dot || py < -dot || px > innerWidth + dot || py > innerHeight + dot) continue;
     ctx.fillStyle = cols[i];
     ctx.fillRect(px - dot / 2, py - dot / 2, dot, dot);
   }
+  ctx.globalAlpha = 1;
   drawGrid();
   drawDesign();
   drawWhy();
@@ -1902,6 +1929,245 @@ const _setSecs7b = setSecs;
 setSecs = function (r) { const ok = _setSecs7b(r); if (ok) loadReport(); return ok; };
 const _renderDrains7b = renderDrains;
 renderDrains = function () { _renderDrains7b(); loadReport(); };
+</script>
+<script>
+// ---------- Step 9: profile tool, satellite background, presets + saved defaults ----------
+
+// ----- Satellite: Esri World Imagery tiles, drawn under the dots with one canvas transform per tile -----
+let SAT = null, SAT_ON = false, satReq = false;
+const SAT_URL = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+const TILES = new Map(), MERC = 20037508.342789244;
+function satImg(z, x, y) {
+  const k = `${z}/${x}/${y}`; let t = TILES.get(k);
+  if (t) { TILES.delete(k); TILES.set(k, t); return t; }          // keep recently used at the end
+  t = new Image(); t.ok = false; t.bad = false;
+  t.onload = () => { t.ok = true; if (!satReq) { satReq = true; requestAnimationFrame(() => { satReq = false; draw(); }); } };
+  t.onerror = () => { t.bad = true; };
+  t.src = SAT_URL(z, x, y); TILES.set(k, t);
+  if (TILES.size > 600) TILES.delete(TILES.keys().next().value);
+  return t;
+}
+function drawSat() {
+  if (!SAT_ON || !SAT || !D) return;
+  const [ax, bx, cx] = SAT.ax, [ay, by, cy] = SAT.ay, [X0r, Y0r] = SAT.ref, s = view.s, r = devicePixelRatio || 1;
+  // local (x, y) → mercator: invert the 2×2
+  const det = ax * by - bx * ay;
+  const toM = (x, y) => [X0r + (by * (x - cx) - bx * (y - cy)) / det, Y0r + (-ay * (x - cx) + ax * (y - cy)) / det];
+  const mpp = 1 / s / Math.cos(SAT.lat * Math.PI / 180);           // mercator m per screen px
+  const z = Math.max(3, Math.min(19, Math.round(Math.log2(2 * MERC / 256 / mpp / r))));
+  const T = 2 * MERC / 2 ** z;
+  const cs = [[0, 0], [innerWidth, 0], [0, innerHeight], [innerWidth, innerHeight]].map(([px, py]) => toM((px - view.x) / s, (view.y - py) / s));
+  const tx0 = Math.floor((Math.min(...cs.map(c => c[0])) + MERC) / T), tx1 = Math.floor((Math.max(...cs.map(c => c[0])) + MERC) / T);
+  const ty0 = Math.floor((MERC - Math.max(...cs.map(c => c[1]))) / T), ty1 = Math.floor((MERC - Math.min(...cs.map(c => c[1]))) / T);
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 150) return;
+  const k = T / 256;
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const im = satImg(z, tx, ty);
+    let src = im, sx0 = 0, sy0 = 0, sw = 256, zz = z, X = tx, Y = ty;
+    if (!im.ok) {                                   // not here yet: stretch a loaded parent tile
+      src = null;
+      for (let up = 1; up <= 4 && !src; up++) {
+        const p = TILES.get(`${z - up}/${tx >> up}/${ty >> up}`);
+        if (p && p.ok) { src = p; sw = 256 >> up; sx0 = (tx - ((tx >> up) << up)) * sw; sy0 = (ty - ((ty >> up) << up)) * sw; }
+      }
+      if (!src) continue;
+    }
+    const Xm = -MERC + tx * T - X0r, Ym = MERC - ty * T - Y0r;
+    const e = view.x + s * (ax * Xm + bx * Ym + cx), f = view.y - s * (ay * Xm + by * Ym + cy);
+    ctx.setTransform(r * s * ax * k, -r * s * ay * k, -r * s * bx * k, r * s * by * k, r * e, r * f);
+    ctx.drawImage(src, sx0, sy0, sw, sw, -0.3, -0.3, 256.6, 256.6);       // a hair over-size hides seams
+  }
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+}
+async function setSat(on) {
+  SAT_ON = on; $('bSat').classList.toggle('on', on);
+  $('satNote').style.display = on ? '' : 'none';
+  if (on && D && !SAT) {
+    const s = D.summary, f = await pywebview.api.sat_frame(s.e_min, s.n_min, s.e_max, s.n_max, D.origin);
+    if (f.ok) SAT = f; else flash(f.msg);
+  }
+  draw();
+}
+$('bSat').onclick = () => { setSat(!SAT_ON); pywebview.api.pref_flag('satellite', SAT_ON); };
+const _load9 = load;
+load = async function (id) { SAT = null; LP = null; showLP(); await _load9(id); if (SAT_ON) setSat(true); };
+
+// ----- Profile tool: draw a line, see natural vs design -----
+let LP = null, LPX = null, lpHover = null;
+$('bProf').onclick = () => {
+  if (drawFor === 'profile') { endDraw(); return; }
+  if (!D) return;
+  setBrush(false); if (typeof selectDrain === 'function' && drSel) selectDrain(null);
+  drawPts = []; drawFor = 'profile'; $('bProf').classList.add('on'); cv.style.cursor = 'crosshair';
+  $('mode').textContent = 'Click along the line · double-click or Enter to finish · Backspace undoes a point · Esc cancels';
+  $('mode').style.display = 'block'; draw();
+};
+const _finishDraw9 = finishDraw;
+finishDraw = async function () {
+  if (drawFor !== 'profile') return _finishDraw9();
+  const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
+  if (pts.length < 2) { flash('A profile needs at least 2 points'); return; }
+  endDraw();
+  LP = {path: pts}; await loadLP();
+};
+const _endDraw9 = endDraw;
+endDraw = function () { $('bProf').classList.remove('on'); _endDraw9(); };
+async function loadLP() {
+  if (!LP) return;
+  const r = await pywebview.api.profile(toMGA(LP.path));
+  if (!r.ok) { flash(r.msg); LP = null; showLP(); return; }
+  LP = {path: LP.path, r}; showLP();
+}
+function showLP() {
+  const on = !!(LP && LP.r);
+  $('lp').style.display = on ? 'flex' : 'none'; document.body.classList.toggle('lpon', on);
+  if (on) {
+    const p = LP.r, f = v => v.toFixed(3);
+    $('lpInfo').innerHTML = `${p.length.toLocaleString()} m · natural falls ${p.fall_nat_pct.toFixed(3)} %` +
+      (p.changed ? ` · design falls ${p.fall_des_pct.toFixed(3)} % · max cut <b style="color:#ff8a7a">${f(p.max_cut)}</b> · max fill <b style="color:#7fb0ff">${f(p.max_fill)}</b> m`
+                 : ' · no design on this line yet');
+    requestAnimationFrame(drawLP);
+  }
+  draw();
+}
+function drawLP() {
+  if (!LP || !LP.r) return;
+  const [g, w, h] = fitCanvas($('lpCv')), P = LP.r, n = P.ch.length, L = P.ch[n - 1] || 1;
+  const zs = [...P.nat, ...P.des], zlo = Math.min(...zs) - 0.05, zhi = Math.max(...zs) + 0.05;
+  const pad = {l: 50, r: 10, t: 6, b: 16};
+  const X = c => pad.l + c / L * (w - pad.l - pad.r), Y = z => pad.t + (zhi - z) / (zhi - zlo) * (h - pad.t - pad.b);
+  LPX = {X, L, pad, w};
+  g.font = '10px -apple-system'; g.fillStyle = '#8b96a0'; g.strokeStyle = '#2c343b'; g.lineWidth = 1;
+  const step = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(s => (zhi - zlo) / s <= 5) || 10;
+  g.textAlign = 'right';
+  for (let z = Math.ceil(zlo / step) * step; z <= zhi; z += step) { g.beginPath(); g.moveTo(pad.l, Y(z)); g.lineTo(w - pad.r, Y(z)); g.stroke(); g.fillText(z.toFixed(2), pad.l - 4, Y(z) + 3); }
+  const cs = [10, 20, 50, 100, 200, 500, 1000].find(s => L / s <= 8) || 2000;
+  g.textAlign = 'center';
+  for (let c = 0; c <= L; c += cs) g.fillText(c, X(c), h - 4);
+  g.strokeStyle = '#3a444c'; g.setLineDash([2, 3]);                 // where you clicked
+  for (const k of P.knots.slice(1, -1)) { g.beginPath(); g.moveTo(X(k), pad.t); g.lineTo(X(k), h - pad.b); g.stroke(); }
+  g.setLineDash([]);
+  if (P.changed) for (let i = 1; i < n; i++) {                      // cut red, fill blue, between the lines
+    const a = P.des[i - 1] - P.nat[i - 1], b = P.des[i] - P.nat[i];
+    if (Math.abs(a) < 1e-4 && Math.abs(b) < 1e-4) continue;
+    g.beginPath(); g.moveTo(X(P.ch[i - 1]), Y(P.nat[i - 1])); g.lineTo(X(P.ch[i]), Y(P.nat[i]));
+    g.lineTo(X(P.ch[i]), Y(P.des[i])); g.lineTo(X(P.ch[i - 1]), Y(P.des[i - 1])); g.closePath();
+    g.fillStyle = a + b < 0 ? 'rgba(205,52,44,.35)' : 'rgba(36,104,214,.35)'; g.fill();
+  }
+  const line = (arr, col, wd) => { g.beginPath(); P.ch.forEach((c, i) => i ? g.lineTo(X(c), Y(arr[i])) : g.moveTo(X(c), Y(arr[i]))); g.strokeStyle = col; g.lineWidth = wd; g.stroke(); };
+  line(P.nat, '#c8a26a', 1.5);
+  if (P.changed) line(P.des, '#e6e9ec', 2);
+  if (lpHover !== null) {
+    const i = lpHover; g.strokeStyle = '#f0c050'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(X(P.ch[i]), pad.t); g.lineTo(X(P.ch[i]), h - pad.b); g.stroke();
+    const d = P.des[i] - P.nat[i];
+    $('lpAt').textContent = `ch ${P.ch[i].toFixed(1)} m · natural ${P.nat[i].toFixed(3)}` +
+      (P.changed ? ` · design ${P.des[i].toFixed(3)} · ${d < 0 ? 'cut' : 'fill'} ${Math.abs(d).toFixed(3)} m` : '');
+  } else $('lpAt').textContent = 'Hover the chart to read a point';
+}
+$('lpCv').addEventListener('mousemove', e => {
+  if (!LPX) return;
+  const b = e.target.getBoundingClientRect(), c = (e.clientX - b.left - LPX.pad.l) / (LPX.w - LPX.pad.l - LPX.pad.r) * LPX.L;
+  const ch = LP.r.ch; let lo = 0, hi = ch.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; ch[m] < c ? lo = m : hi = m; }
+  lpHover = Math.abs(ch[lo] - c) < Math.abs(ch[hi] - c) ? lo : hi; drawLP(); draw();
+});
+$('lpCv').addEventListener('mouseleave', () => { lpHover = null; drawLP(); draw(); });
+$('lpClose').onclick = () => { LP = null; lpHover = null; showLP(); };
+$('lpRe').onclick = () => { if (LP) loadLP(); };
+function drawLine9() {
+  const pts = drawFor === 'profile' && drawPts ? [...drawPts, ...(drawPts.mouse ? [drawPts.mouse] : [])] : LP && LP.path;
+  if (!pts || !pts.length) return;
+  ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#f0c050'; ctx.setLineDash(drawFor === 'profile' ? [6, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+  pts.forEach(([x, y], i) => dot(sx(x), sy(y), i ? 3.5 : 5, '#f0c050'));
+  if (LP && LP.r && lpHover !== null && drawFor !== 'profile') {
+    const e = LP.r.e[lpHover] - D.origin[0], n = LP.r.n[lpHover] - D.origin[1];
+    ctx.beginPath(); ctx.arc(sx(e), sy(n), 7, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+}
+const _draw9 = draw;
+draw = function () { _draw9(); if (D) drawLine9(); };
+// a design change moves the design line: refresh the open profile
+const _afterChange9 = afterChange;
+afterChange = async function (...a) { const r = await _afterChange9(...a); if (LP) loadLP(); return r; };
+const _loadDesign9 = loadDesign;
+loadDesign = async function (settings = null, commit = false) { const r = await _loadDesign9(settings, commit); if (commit && LP) loadLP(); return r; };
+
+// ----- Presets + saved defaults (projects/prefs.json). A preset only fills the boxes; applying is one event. -----
+let PREFS = {presets: {}, default: null, satellite: false};
+const BASE_DEF = {...LP_DEF}, PLANE_DEF = {main_pct: 0.1, cross_pct: 0, ratio: 1.4, spacing: 5, drain_min: 0.02};
+function defaults() { return PREFS.default && PREFS.presets[PREFS.default] || {}; }
+function applyPrefs(p) {
+  PREFS = p;
+  const d = defaults();
+  for (const k of Object.keys(LP_DEF)) LP_DEF[k] = k in d ? d[k] : BASE_DEF[k];
+  const sel = $('preSel'), keep = sel.value;
+  sel.innerHTML = '<option value="">Presets…</option>' + Object.keys(p.presets).sort().map(n =>
+    `<option value="${esc(n)}">${n === p.default ? '★ ' : ''}${esc(n)}</option>`).join('');
+  sel.value = keep in p.presets ? keep : '';
+  renderPre();
+}
+function renderPre() {
+  const n = $('preSel').value;
+  $('preDef').disabled = $('preDel').disabled = !n;
+  $('preDef').classList.toggle('on', !!n && n === PREFS.default);
+  $('preHint').textContent = PREFS.default ? `New sections start from ★ ${PREFS.default}` : 'New sections start from the built-in defaults';
+}
+const _renderDesign9 = renderDesign;
+renderDesign = function () {
+  _renderDesign9();
+  const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
+  if (s && !d && !(WHY && WHY.sid === selId)) {          // no design yet: show your saved defaults
+    const v = {...PLANE_DEF, ...defaults()};
+    const put = (r, n, x) => { if (document.activeElement !== $(n)) $(n).value = x; if (r) $(r).value = x; };
+    put('rMain', 'nMain', v.main_pct); put('rCross', 'nCross', v.cross_pct); put('rRatio', 'nRatio', v.ratio);
+    put('rDrain', 'lDrain', v.drain_min);
+    if (document.activeElement !== $('dSpacing')) $('dSpacing').value = v.spacing;
+  }
+};
+$('preSel').onchange = () => {
+  renderPre();
+  const n = $('preSel').value, p = PREFS.presets[n];
+  if (!n || !p) return;
+  if (!sel()) { flash(`Pick a section to use ${n} on`); return; }
+  if (p.spacing) $('dSpacing').value = p.spacing;
+  if (p.drain_min !== undefined && p.drain_min !== null) $('lDrain').value = p.drain_min;
+  const st = {...settingsFromUI(p.method || 'lp'), ...p};
+  loadDesign(st, true).then(() => flash(`${n} used on ${sel()?.name || 'the section'} (one event: ⌘Z undoes)`));
+};
+$('preSave').onclick = () => {
+  const row = $('preName'); row.style.display = row.style.display === 'none' ? 'flex' : 'none';
+  if (row.style.display !== 'none') { $('preNm').value = $('preSel').value || ''; $('preNm').focus(); }
+};
+async function savePreset() {
+  const name = $('preNm').value.trim(); if (!name) return;
+  const m = DZ && DZ.sid === selId ? DZ.design.method : sel()?.design?.method;
+  const r = await pywebview.api.preset_save(name, settingsFromUI(m), $('preAsDef').checked);
+  if (!r.ok) { flash(r.msg); return; }
+  $('preName').style.display = 'none'; $('preAsDef').checked = false;
+  $('preSel').value = ''; applyPrefs(r); $('preSel').value = name; renderPre();
+  flash(`Saved preset ${name}`);
+}
+$('preOk').onclick = savePreset;
+$('preNm').onkeydown = e => { if (e.key === 'Enter') savePreset(); if (e.key === 'Escape') $('preName').style.display = 'none'; };
+$('preDef').onclick = async () => {
+  const n = $('preSel').value; if (!n) return;
+  const r = await pywebview.api.preset_default(n === PREFS.default ? null : n);
+  r.ok ? (applyPrefs(r), renderDesign()) : flash(r.msg);
+};
+$('preDel').onclick = async () => {
+  const n = $('preSel').value; if (!n) return;
+  applyPrefs(await pywebview.api.preset_delete(n)); renderDesign(); flash(`Deleted preset ${n}`);
+};
+const _selectDrain9 = selectDrain;
+selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(); } return _selectDrain9(id); };
+(async function initPrefs() {
+  while (!window.pywebview || !pywebview.api || !pywebview.api.prefs) await new Promise(r => setTimeout(r, 50));
+  const p = await pywebview.api.prefs(); applyPrefs(p);
+  if (p.satellite) setSat(true);
+})();
 </script>
 </body>
 </html>

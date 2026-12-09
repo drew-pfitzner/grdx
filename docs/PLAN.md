@@ -218,7 +218,7 @@ are not published, so they are left out unless needed.
       a map page, and PDF + CSV output.
 - [x] **8. Export.** `.ezigrade` writer (round-trip test: our file → EziGrade re-opens it identically),
       KML, CSV, GeoJSON, LandXML. **Drew test:** load an export onto the controller in the tractor.
-- [ ] **9. Polish + app.** Profile tool, satellite background, undo, saved defaults, build `.app`
+- [x] **9. Polish + app.** Profile tool, satellite background, undo, saved defaults, build `.app`
       for the Dock.
 
 ## Answered (Drew, 2026-12-09)
@@ -307,3 +307,7 @@ Files: grdx/report.py (new), app.py (report, report_save, _report_map), ui/app.h
 What goes in: every survey point (natural + design), each section's 5 m grid points, outline points every 2.5 m, drain points every 0.5 m across × 2 m along; Delaunay, triangles over 150 m dropped (like EziGrade). WPN copy, 3 fields + a drain: 38,890 points, 0.7 s, 3 MB. Exported TIN vs our design inside sections: p99 2–6 mm, max 27 mm; near drain banks p99 33 mm.
 Gotchas: sections with an out-of-date design go out as natural (listed in the hint). Fields are named field0, field1… like EziGrade (controller unknown with spaces). A TIN can't hold the vertical step at an outline, so the edge batters over the gap to the next survey point outside. KML has no contours yet. A 585 ha section at 5 m ≈ 230k points / ~20 MB: untested on the controller.
 Not done: the **Drew test** (open the file in EziGrade, then load it on the tractor controller). Files: grdx/export.py (new), app.py (`_job_surface`, `export`, `self.pts`), ui/app.html, tests/test_export.py (6 new, 77 pass). Next: step 9.
+
+**Step 9 (2026-12-09).** 📈 Profile (top bar): click a line, Enter → natural vs design (sections + drains cut in) with cut/fill shading, hover reads a point and rings it on the map, refreshes after any design change/undo (`grdx/profile.py`, `Api.profile`, 0.03 s for 5.6 km). 🛰 Satellite: Esri World Imagery tiles under the dots (dots at 55 %), one canvas affine per tile from a Mercator→MGA fit (`sat_frame`, 0.6 m worst misfit on WPN; lines up with fences in the screenshot), parent tile stretched while loading. Presets: Design block row (pick = one event, ⌘Z undoes; Save…, ★ = start new sections from it) in `projects/prefs.json` (`grdx/prefs.py`, exits/bearing left out). Undo was already done in 4b.
+`build_app.sh` → ~/Applications/GRDX.app + Dock; code in the bundle, data from the repo folder via git-ignored `packaging/home.txt`. `GRDX selftest` in the bundle checks numba, HiGHS, satellite, profile. Gotchas: numba `cache=True` needs grdx/*.py in the bundle (added as data) and `NUMBA_CACHE_DIR` = ~/Library/Caches/GRDX; first launch asks for OneDrive access (survey folder). Rebuild after any code change.
+Files: grdx/profile.py, grdx/prefs.py (new), app.py, grdx/project.py (frozen paths), ui/app.html (3rd script), build_app.sh, packaging/make_icon.py + icon.icns, tests/test_polish.py (3 new, 80 pass). All plan steps done; open: Drew test of .ezigrade on the controller.

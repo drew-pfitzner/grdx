@@ -19,8 +19,16 @@ import numpy as np
 
 from .readers import Points, read_any
 
-APP_DIR = Path(__file__).resolve().parent.parent
+import sys
+
+# Code lives inside GRDX.app when packaged; projects/ and survey_dir.txt always live in the repo
+# folder, which build_app.sh bakes into home.txt.
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(os.environ.get("GRDX_HOME") or (Path(sys._MEIPASS) / "home.txt").read_text().strip())
+else:
+    APP_DIR = Path(__file__).resolve().parent.parent
 PROJECTS = APP_DIR / "projects"
+PREFS = PROJECTS / "prefs.json"      # presets + saved defaults, shared by every project
 # Where your own survey files live (only used by tests and the mockup script).
 # Set GRDX_SURVEY, or put the folder path on one line in survey_dir.txt (git-ignored).
 def _survey_dir() -> Path:
