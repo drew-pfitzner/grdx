@@ -32,7 +32,7 @@ def fingerprint(rec: dict | None) -> str | None:
     """Short id of a saved design, so a hinge can tell when its locked neighbour has changed."""
     if not rec:
         return None
-    keep = {k: v for k, v in rec.items() if k not in ("stats", "solve_s", "build_s", "work", "stale")}
+    keep = {k: v for k, v in rec.items() if k not in ("stats", "solve_s", "build_s", "work", "stale", "blend")}
     return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:10]
 
 

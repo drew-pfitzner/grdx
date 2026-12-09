@@ -224,6 +224,7 @@
       <div class="ctl"><label>Cross %</label><input type="range" id="rCross" min="-0.3" max="0.3" step="0.005"><input type="number" id="nCross" step="0.005"></div>
       <div class="ctl"><label>Bearing °</label><button id="bAuto" title="Follow the natural fall">Auto</button><input type="number" id="nBear" step="1" min="0" max="360"></div>
       <div class="ctl"><label>Cut : fill</label><input type="range" id="rRatio" min="1" max="2" step="0.05"><input type="number" id="nRatio" step="0.05" min="0.1"></div>
+      <div class="ctl2"><label title="Outside the outline the design eases back to natural over this band, so there's no step at the edge. Inside another designed section it stops.">Blend</label><input type="number" id="bDist" step="5" min="0" value="20" title="Blend distance, m (0 = off)" placeholder="m"><input type="number" id="bMax" step="0.1" min="0" value="1" title="Steepest the blend may lean away from natural, %. A big step at the edge makes the band wider (up to 5 × the distance). Blank = no limit" placeholder="max %"></div>
       <div id="lpBox">
         <div class="ctl2"><label>Main %</label><input type="number" id="lMainMin" step="0.01" title="Min main fall %" placeholder="min"><input type="number" id="lMainMax" step="0.01" title="Max main fall %" placeholder="max"></div>
         <div class="ctl2"><label>Cross %</label><input type="number" id="lCrossMin" step="0.01" title="Min cross fall % (− = rises to the right)" placeholder="min"><input type="number" id="lCrossMax" step="0.01" title="Max cross fall %" placeholder="max"></div>
@@ -757,8 +758,26 @@ function settingsFromUI(method) {
   return {method: method || DZ?.design.method || 'bestfit', main_pct: +$('nMain').value, cross_pct: +$('nCross').value,
           bearing: $('bAuto').classList.contains('on') || b === '' ? null : +b,
           ratio: +$('nRatio').value || 1.4, spacing: +$('dSpacing').value || 5, ...lpFromUI(),
-          drain_min: $('lDrain').value === '' ? 0.02 : +$('lDrain').value, exits: EXITS};
+          drain_min: $('lDrain').value === '' ? 0.02 : +$('lDrain').value, exits: EXITS, blend: blendFromUI()};
 }
+// Edge blend (step 10): saved with the design. Changing it on a saved design is one event, no re-solve.
+const blendFromUI = () => ({dist: Math.max(0, +$('bDist').value || 0), max_pct: $('bMax').value.trim() === '' ? null : +$('bMax').value});
+function putBlend(d) {
+  const b = d ? (d.blend || {dist: 0, max_pct: 1}) : {dist: 20, max_pct: 1};   // a design from before blends: off
+  if (document.activeElement !== $('bDist')) $('bDist').value = b.dist;
+  if (document.activeElement !== $('bMax')) $('bMax').value = b.max_pct ?? '';
+}
+async function setBlend() {
+  const s = sel(); if (!s || !s.design || s.design.stale) return;
+  const t = performance.now();
+  const r = await pywebview.api.set_blend(s.id, blendFromUI(), true);
+  if (!r.ok) { flash(r.msg); return; }
+  DZ = r; DZ.sid = s.id; DZ.ms = Math.round(performance.now() - t); DZ.saved = true;
+  DZ.lim = Math.max(0.05, Math.min(0.5, Math.max(r.design.stats.max_cut, r.design.stats.max_fill)));
+  DZ.cell = new Map(r.idx.map((c, k) => [c, k]));
+  setSecs(await pywebview.api.sections()); renderDesign(); draw();
+}
+for (const id of ['bDist', 'bMax']) $(id).onchange = setBlend;
 const isLP = m => m === 'lp' || m === 'drain';
 let EXITS = null, placeExit = false;      // exits: null = natural (found by the solver), else the ones you placed
 const LP_IDS = {main_min: 'lMainMin', main_max: 'lMainMax', cross_min: 'lCrossMin', cross_max: 'lCrossMax', smooth: 'lSmooth',
@@ -820,6 +839,7 @@ function renderDesign() {
   if (dr && document.activeElement !== $('lDrain')) { $('lDrain').value = d.drain_min ?? 0.02; $('rDrain').value = $('lDrain').value; }
   renderExits(dr ? d : null);
   putLP(lp ? d : null);
+  putBlend(d);
   const gr = lp && d.got ? d.got : null;
   $('lGot').textContent = gr && gr.main ? `got ${gr.main[0].toFixed(2)}–${gr.main[1].toFixed(2)} % main` : '';
   $('bCF').classList.toggle('on', showCF);
@@ -858,11 +878,18 @@ function designStats() {
   const el = $('stats');
   if (GH) { ghostStats(); return; }
   if (!cfOn()) { el.innerHTML = STATS_HTML; return; }
-  const d = DZ.design, t = d.stats, f = v => Math.round(v).toLocaleString();
+  const d = DZ.design, b = DZ.blend, f = v => Math.round(v).toLocaleString();
+  let t = d.stats;
+  if (b) {                                  // the blend counts in the section's totals (step 10)
+    const cut = t.cut_m3 + b.cut_m3, fill = t.fill_m3 + b.fill_m3;
+    t = {...t, cut_m3: cut, fill_m3: fill, net_m3: cut - fill, ratio: fill ? cut / fill : null, m3_ha: t.ha ? cut / t.ha : 0};
+  }
   const cell = (k, v, c) => `<div><span>${k}</span><b style="${c ? 'color:' + c : ''}">${v}</b></div>`;
   el.innerHTML = cell('Area', `${t.ha.toFixed(2)} ha`) +
     cell('Cut', f(t.cut_m3) + ' m³', '#ff8a7a') + cell('Fill', f(t.fill_m3) + ' m³', '#7fb0ff') +
     cell('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + cell('Net', (t.net_m3 > 0 ? '+' : '') + f(t.net_m3) + ' m³') +
+    (b ? cell('Blend', `${f(b.cut_m3)} / ${f(b.fill_m3)} m³`, '') + cell('Blend lean', `≤ ${b.lean_max.toFixed(2)} % · ${b.width_max} m`,
+      b.max_pct && b.lean_max > b.max_pct + 0.01 ? '#f0c050' : '') : '') +
     cell('Per ha', f(t.m3_ha) + ' m³') + cell('Max cut', t.max_cut.toFixed(3) + ' m') + cell('Max fill', t.max_fill.toFixed(3) + ' m') +
     (t.edge_cells ? cell('Past survey', `<span style="color:#f0c050">${t.edge_cells} cells</span>`) : '') +
     (DZ.check?.ok !== undefined ? cell('Drains', DZ.check.ok ? '✓ every cell' : `${f(DZ.check.stuck_m2)} m² don't`, DZ.check.ok ? '#6fd08c' : '#ff6b5a') : '') +
@@ -1941,7 +1968,7 @@ function loadReport() { clearTimeout(repT); repT = setTimeout(async () => {
   $('report').style.display = 'flex';
   const n = v => v == null ? '–' : fx(v), t = r.totals;
   el.innerHTML = '<tr><th>Name</th><th>ha</th><th>Cut m³</th><th>Fill m³</th><th>Ratio</th></tr>' +
-    r.rows.map(x => `<tr class="${x.kind === 'drain' ? 'dr' : ''} ${x.stale ? 'st' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +
+    r.rows.map(x => `<tr class="${x.kind !== 'section' ? 'dr' : ''} ${x.stale ? 'st' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +
       `<td>${esc(x.name)}</td><td>${x.ha == null ? '–' : x.ha.toFixed(2)}</td><td class="c">${n(x.cut_m3)}</td><td class="f">${n(x.fill_m3)}</td>` +
       `<td>${x.ratio == null ? '–' : x.ratio.toFixed(2)}</td></tr>`).join('') +
     `<tr class="tot"><td>Whole job</td><td>${t.ha.toFixed(2)}</td><td class="c">${fx(t.cut_m3)}</td><td class="f">${fx(t.fill_m3)}</td><td>${t.ratio ? t.ratio.toFixed(2) : '–'}</td></tr>`;

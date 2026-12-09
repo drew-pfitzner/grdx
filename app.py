@@ -28,7 +28,8 @@ from grdx import report
 from grdx import export
 from grdx import prefs
 from grdx import profile as prof
-from grdx.surface import inside
+from grdx.surface import inside, on_survey
+from grdx import blend
 
 UI = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "ui" / "app.html"
 READABLE = (".path", ".ezigrade", ".cdsdat")
@@ -144,13 +145,33 @@ class Api:
                 rec, g, d = plane.solve(self.surf, s["coords"], st)
                 if st.get("exit_drain"):
                     rec["exit_drain"] = st["exit_drain"]
+                if "blend" in st:
+                    rec["blend"] = blend.clean(st["blend"])
                 w = st.get("_work")
                 if w and rec["method"] not in ("lp", "drain") and (w["hinge"] or w["features"]):
                     rec["notes"] = ["Locked neighbours and features only shape Variable and Drain designs. "
                                     "A plane can't bend to fit them."]
             if commit:
                 self.secs.set_design(sid, rec, g, d)
-            return self._cf(rec, g, d, commit)
+            return self._cf(rec, g, d, commit, sid=sid, coords=s["coords"])
+        except Exception as e:
+            return _err(e)
+
+    def set_blend(self, sid, b, commit=False):
+        """Change only the edge blend of a saved design (step 10): no re-solve. commit = one event."""
+        try:
+            s = self.secs.all()[sid]
+            saved = s.get("design")
+            if not saved or saved.get("stale"):
+                raise ValueError("Solve the section first, then set its blend")
+            rec = {**saved, "blend": blend.clean(b)}
+            g, d = plane.rebuild(self.surf, s["coords"], rec)
+            if commit:
+                bb = rec["blend"]
+                txt = (f"Blend on {s['name']}: {bb['dist']:g} m" + (f", max {bb['max_pct']:g} %" if bb["max_pct"] else "")
+                       if bb["dist"] > 0 else f"Blend off on {s['name']}")
+                self.secs.set_blend(sid, rec, txt)
+            return self._cf(rec, g, d, commit, sid=sid, coords=s["coords"])
         except Exception as e:
             return _err(e)
 
@@ -234,8 +255,9 @@ class Api:
         except Exception as e:
             return _err(e)
 
-    def _cf(self, rec, g, d, commit=False):
-        """Cut/fill (+ = cut) for every cell, packed for the map."""
+    def _cf(self, rec, g, d, commit=False, sid=None, coords=None):
+        """Cut/fill (+ = cut) for every cell, packed for the map. With the section (sid, coords) the edge
+        blend's cells follow the section's (same lattice), and its stats come as `blend`."""
         m = g.mask
         idx = np.flatnonzero(m.ravel())
         # every design: does it pond? A drain design also says which cells can't reach an exit (step 6)
@@ -246,14 +268,20 @@ class Api:
         else:
             ponds = Water(d, m, g.spacing).ponds()[1]
             chk = {"ponds": len(ponds), "pond_m3": round(sum(p["volume_m3"] for p in ponds), 1)}
+        x, y = (g.e[m] - self.surf.e0).tolist(), (g.n[m] - self.surf.n0).tolist()
+        nat, dz = g.z[m].tolist(), (g.z - d)[m].tolist()
+        bd = self._band(sid, coords, rec, g, d) if coords is not None else None
+        if bd:
+            x += (bd["e"] - self.surf.e0).tolist()
+            y += (bd["n"] - self.surf.n0).tolist()
+            dz += (-bd["tot"]).tolist()
+            nat += self._ground("natural")(bd["e"], bd["n"]).tolist()
         return {"ok": True, "design": rec, "committed": bool(commit), "check": chk,
                 "origin": [round(float(g.e[0, 0] - self.surf.e0), 3), round(float(g.n[0, 0] - self.surf.n0), 3)],
                 "nu": g.nu, "nv": g.nv, "spacing": g.spacing, "bearing": g.bearing, "idx": idx.tolist(),
-                "x": [round(v, 2) for v in (g.e[m] - self.surf.e0).tolist()],
-                "y": [round(v, 2) for v in (g.n[m] - self.surf.n0).tolist()],
-                "nat": [round(v, 3) for v in g.z[m].tolist()],
-                "dz": [round(v, 3) for v in (g.z - d)[m].tolist()],
-                "events": len(self.secs.log.events())}
+                "x": [round(v, 2) for v in x], "y": [round(v, 2) for v in y],
+                "nat": [round(v, 3) for v in nat], "dz": [round(v, 3) for v in dz],
+                "blend": bd and bd["stats"], "events": len(self.secs.log.events())}
 
     # ---------- Timeline (step 4b). Every call adds an event; nothing is overwritten. ----------
     def timeline(self):
@@ -434,7 +462,8 @@ class Api:
 
     # ---------- Drains (step 6c). Every saved change is an event; previews save nothing. ----------
     def _ground(self, on="design"):
-        """Heights anywhere: natural, with each section's design over it when on = design."""
+        """Heights anywhere: natural, with each section's design over it when on = design, and each
+        section's edge blend (step 10) easing back to natural outside it."""
         def nat(e, n):
             z = self.surf.height(e, n)
             bad = np.isnan(z)
@@ -443,25 +472,65 @@ class Api:
             return z
         if on != "design":
             return nat
-        layers = []
+        layers = self._layers()
+        fields = [L["field"] for L in layers if L["field"]]
+
+        def f(e, n):
+            e, n = np.asarray(e, float), np.asarray(n, float)
+            z = nat(e, n)
+            free = np.ones(e.shape, bool)
+            for L in layers:
+                k = inside(L["coords"], e, n)
+                if k.any():
+                    z[k] = L["smp"](e[k], n[k])
+                    free &= ~k
+            if fields and free.any():
+                z[free] += blend.offset(fields, e[free], n[free]).reshape(z[free].shape)
+            return z
+        return f
+
+    def _layers(self):
+        """Every designed (not out-of-date) section: grid, heights, sampler and blend. Cached per event."""
+        key = len(self.secs.log.events())
+        if getattr(self, "_lay", None) and self._lay[0] == key:
+            return self._lay[1]
+        nat = self._ground("natural")
+        out = []
         for s in self.secs.all().values():
             rec = s.get("design")
             if rec and not rec.get("stale"):
                 try:
                     g, d = plane.rebuild(self.surf, s["coords"], rec)
-                    layers.append((s["coords"], channel.grid_sampler(g, d)))
+                    smp = channel.grid_sampler(g, d)
+                    b = blend.settings(rec)
+                    out.append({"id": s["id"], "name": s["name"], "coords": s["coords"], "rec": rec, "g": g, "d": d,
+                                "smp": smp, "field": blend.Field(s["coords"], smp, nat, b) if b else None})
                 except Exception:
                     pass
+        self._lay = (key, out)
+        return out
 
-        def f(e, n):
-            e, n = np.asarray(e, float), np.asarray(n, float)
-            z = nat(e, n)
-            for poly, smp in layers:
-                k = inside(poly, e, n)
-                if k.any():
-                    z[k] = smp(e[k], n[k])
-            return z
-        return f
+    def _band(self, sid, coords, rec, g, d):
+        """The blend band of one section (saved or a preview), against the other designed sections."""
+        b = blend.settings(rec)
+        if not b or not self.secs:
+            return None
+        others = [L for L in self._layers() if L["id"] != sid]
+        f = blend.Field(coords, channel.grid_sampler(g, d), self._ground("natural"), b)
+        return blend.band(g, f, [L["field"] for L in others if L["field"]] + [f], [L["coords"] for L in others],
+                          lambda e, n: on_survey(self.surf, e, n))
+
+    def _bands(self):
+        """{section id: band} for every designed section with a blend. Cached per event."""
+        key = len(self.secs.log.events())
+        if getattr(self, "_bnd", None) and self._bnd[0] == key:
+            return self._bnd[1]
+        out = {}
+        for L in self._layers():
+            if L["field"]:
+                out[L["id"]] = self._band(L["id"], L["coords"], L["rec"], L["g"], L["d"])
+        self._bnd = (key, out)
+        return out
 
     def _drain_view(self, rec, xs, ratio=1.4):
         e0, n0 = self.surf.e0, self.surf.n0
@@ -580,7 +649,8 @@ class Api:
         try:
             if not self.secs:
                 raise RuntimeError("Open a project first")
-            return {"ok": True, **report.build(self.sections()["sections"], list(self.secs.drains().values()), self.dir.name)}
+            bl = {k: v["stats"] for k, v in self._bands().items() if v}
+            return {"ok": True, **report.build(self.sections()["sections"], list(self.secs.drains().values()), self.dir.name, bl)}
         except Exception as e:
             return _err(e)
 
@@ -675,6 +745,9 @@ class Api:
             extra.append((g.e[g.mask], g.n[g.mask]))
             extra.append(export.outline_points(s["coords"], g.spacing / 2))
             cells.append({"g": g, "d": d})
+        for bd in self._bands().values():                # the edge blend: its cells carry the ramp to natural
+            if bd is not None and len(bd["e"]):
+                extra.append((bd["e"], bd["n"]))
         for rec, xs in drs:
             o = xs["o"]                                      # every 2nd sample across (0.5 m), every station
             changed = np.abs(xs["G"] - xs["D"]) > 1e-3

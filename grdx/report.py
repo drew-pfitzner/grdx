@@ -108,9 +108,28 @@ def drain_row(d: dict, ratio: float = 1.4) -> dict:
             "stale": bool((d.get("invert") or {}).get("stale")), "_need": need, "_borrow": 0, "_imp": 0}
 
 
-def build(sections: list[dict], drains: list[dict], project: str = "") -> dict:
-    """The whole report as plain data: rows + totals."""
-    rows = [section_row(s) for s in sections] + [drain_row(d) for d in drains]
+def blend_row(s: dict, st: dict) -> dict:
+    """A section's edge blend (step 10) as its own line, under the section. Counts in the job totals."""
+    r = float((s.get("design") or {}).get("ratio") or 1.4)
+    bits = [f"blend {_f(st['dist'], 0)} m", f"max {_f(st['max_pct'], 2)} %" if st.get("max_pct") else "no max grade",
+            f"widest {_f(st['width_max'], 0)} m", f"step at edge up to {_f(st['edge_step_max'])} m",
+            f"steepest cell to cell {_f(st['grade_max'], 2)} % (with the section's own changes along the edge)"]
+    return {"id": None, "of": s["id"], "name": f"{s['name']} blend", "kind": "blend", "ha": st["ha"],
+            "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"], "net_m3": st["net_m3"],
+            "ratio": round(st["cut_m3"] / st["fill_m3"], 3) if st["fill_m3"] else None,
+            "m3_ha": round(st["cut_m3"] / st["ha"]) if st["ha"] else 0, "max_cut": None, "max_fill": None,
+            "slope": f"leans ≤ {_f(st['lean_max'], 2)} % back to natural", "in_out": "in the job balance",
+            "settings": " · ".join(bits), "stale": False, "_need": r * st["fill_m3"], "_borrow": 0, "_imp": 0}
+
+
+def build(sections: list[dict], drains: list[dict], project: str = "", blends: dict | None = None) -> dict:
+    """The whole report as plain data: rows + totals. blends: {section id: blend stats} (step 10)."""
+    rows = []
+    for s in sections:
+        rows.append(section_row(s))
+        if (blends or {}).get(s["id"]) and not rows[-1].get("none"):
+            rows.append(blend_row(s, blends[s["id"]]))
+    rows += [drain_row(d) for d in drains]
     done = [r for r in rows if not r.get("none")]
     cut = sum(r["cut_m3"] for r in done)
     fill = sum(r["fill_m3"] for r in done)
@@ -123,7 +142,7 @@ def build(sections: list[dict], drains: list[dict], project: str = "") -> dict:
            "ratio": round(cut / fill, 3) if fill else None, "m3_ha": round(cut / ha) if ha else 0,
            "bring_in_m3": round(max(short, 0)), "take_away_m3": round(max(-short, 0)),
            "borrow_m3": sum(r["_borrow"] for r in done), "import_m3": round(sum(r["_imp"] for r in done)),
-           "sections": sum(r["kind"] == "section" for r in done), "drains": sum(r["kind"] == "drain" for r in done),
+           "sections": sum(r["kind"] == "section" for r in done), "blends": sum(r["kind"] == "blend" for r in done), "drains": sum(r["kind"] == "drain" for r in done),
            "no_design": [r["name"] for r in rows if r.get("none")],
            "stale": [r["name"] for r in rows if r.get("stale")]}
     clean = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
@@ -353,7 +372,7 @@ def table_pages(rep: dict) -> list[Page]:
         y -= 21
         for r in chunk:
             x = M
-            tag = " (drain)" if r["kind"] == "drain" else ""
+            tag = f" ({r['kind']})" if r["kind"] in ("drain", "blend") else ""
             pg.text(x + 4, y, r["name"][:24], 8.5, True, INK)
             if tag:
                 pg.text(x + 4 + text_w(r["name"][:24], 8.5, True) + 2, y, tag, 7, False, GREY)

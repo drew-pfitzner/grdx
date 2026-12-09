@@ -263,6 +263,11 @@ class Sections:
         self._commit("design.set", sid, rec, f"{text} · cut {st['cut_m3']:,} / fill {st['fill_m3']:,} m³")
         self._write_result(sid, grid, design)
 
+    def set_blend(self, sid: str, rec: dict, label: str) -> None:
+        """The same design with a new edge blend (step 10): one event, the heights don't change."""
+        self.need_unlocked(sid)
+        self._commit("design.set", sid, rec, label)
+
     def _write_result(self, sid, grid, design) -> None:
         if grid is not None:
             out = self.dir / "results"

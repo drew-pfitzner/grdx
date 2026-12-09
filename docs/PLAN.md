@@ -36,7 +36,7 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 
 ## Steps
 
-- [ ] **10. Edge blend.** Each section gets a **blend distance** (m, default 20) and a **max blend
+- [x] **10. Edge blend.** Each section gets a **blend distance** (m, default 20) and a **max blend
       grade** (%). Outside the outline, the design eases back to natural over that band, so there is
       no cliff at the edge. Where the band meets another designed section, skip it (the hinge joins
       them). The blend is part of the section: its cut and fill count in the section's totals and the
@@ -66,3 +66,9 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 - **Drew test:** load an `.ezigrade` from GRDX onto the tractor controller (from plan 1, step 8).
 
 ## Handover notes
+
+**Step 10 (2026-12-09).** `grdx/blend.py`: outside the outline design = natural + Δ·(1 − d/W), Δ = edge step, W = blend m, widened so |Δ|/W ≤ max % (≤ 5×). Stops inside any designed section. In `Api._ground` (so maps, water, profile, export, report map), `_layers()` cached per event; band cells in the design preview, export points, and a "<name> blend" report line. UI: Blend m / max % in the design panel; changing it on a saved design = one event (`set_blend`), no re-solve.
+WPN S1 20 m / 1 %: step at outline ≤ 7.5 mm, lean ≤ 1.00 %, 7 mm at the outer edge, 169/57 m³, 0.02 s; no new ponds outside S1.
+Gotcha: cell-to-cell grade in the band reaches 1.85 % (p99 0.99): the section's own kinks along the edge fan out and fade. Designs from before step 10 have no blend (box shows 0). UI not checked in headless Chrome yet.
+Files: grdx/blend.py (new), app.py, grdx/report.py, grdx/sections.py (`set_blend`), grdx/workflow.py (fingerprint skips blend), ui/app.html.
+
