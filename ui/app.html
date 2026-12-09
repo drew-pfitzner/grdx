@@ -56,6 +56,11 @@
   #detail .kv span { color:var(--dim); }
   #water { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
   #water input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; width:48px; }
+  #pfSec { border-top:1px solid var(--line); padding-top:4px; }
+  #pfSec input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; width:48px; }
+  #water { padding-bottom:4px; } #water #wHead { margin:0; }
+  #water .wset { display:flex; gap:14px; align-items:center; } #water .wset input { width:52px; }
+  #wScope { max-width:130px; }
   #report { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:6px; }
   #repT { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:11px; table-layout:fixed; }
   #repT th { color:var(--dim); font-weight:500; text-align:right; padding:2px 2px; }
@@ -193,10 +198,11 @@
   <button id="bSurf" title="Fill the survey with its own triangles, coloured by height and hill-shaded so rises and gullies stand out (natural ground)">⛰ Surface</button>
   <span id="mapV" class="seg" title="Which ground the map and the water show">
     <button data-v="natural" class="on" title="The ground as surveyed">Natural</button><button data-v="design" title="The finished ground: every designed section and drain in place, with hill-shade">Design</button><button data-v="diff" title="Design minus natural: red = cut, blue = fill, grey = not touched">Difference</button></span>
+  <span class="seg" id="wChips" title="Water on the ground the map shows. Settings and the pond list are in the side panel, under Sections"><button id="bFlow" class="on" title="Flow lines: thicker = more catchment">💧 Flow</button><button id="bPond" class="on" title="Hollows that hold water, filled to where they spill">◯ Ponds</button></span>
   <button id="b3d" title="See the ground in 3D: drag to turn, right-drag or shift-drag to move, scroll to zoom">🧊 3D</button>
   <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
   <span id="satNote" style="display:none">Imagery © Esri</span>
-  <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
+  <span class="hint" title="Scroll to zoom · drag to move · double-click to fit">Double-click to fit</span>
 </div>
 
 <div class="card" id="hover"></div>
@@ -220,6 +226,17 @@
   <div id="secs"></div>
   <div id="padTot" style="display:none"></div>
   <div class="hint" id="nosecs">No sections yet. Draw one, or import the outlines from an EziGrade file.</div>
+  <div id="water">
+    <div class="row2"><h3 id="wHead" style="flex:1">Water on natural</h3>
+      <select id="wScope" title="Water for the whole survey, or only the picked section"><option value="survey">Whole survey</option><option value="sec">This section</option></select></div>
+    <div class="wset hint">
+      <span>Lines ≥ <input type="number" id="wCatch" value="0.5" min="0.05" step="0.1" title="Smallest catchment that gets a flow line"> ha</span>
+      <span>Ponds ≥ <input type="number" id="wDepth" value="2" min="0" step="1" title="Shallower water is ignored"> cm</span>
+    </div>
+    <div class="help" style="margin-left:0">💧 Flow and ◯ Ponds on the map's top bar turn each off. Water is worked out on the ground the map shows.</div>
+    <div class="hint" id="wSum"></div>
+    <table id="pondT"></table>
+  </div>
   <div id="detail">
     <input type="text" id="dName" title="Section name (Enter to save)">
     <div class="kv" id="dKv"></div>
@@ -306,15 +323,6 @@
     <div class="hint">Drag a corner to move it. Drag a mid-point dot to add a corner. Alt-click a corner to remove it.</div>
     <div class="row2"><button class="warn" id="bDel">Delete section</button></div>
   </div>
-  <div id="feats">
-    <h3>Features</h3>
-    <div class="seg"><button data-ft="nogo" title="Draw an area with no cut (shallow topsoil, pipes)">No-go</button>
-      <button data-ft="cutonly" title="Draw an area with no fill">Cut only</button>
-      <button data-ft="borrow" title="Draw an area that may be dug deeper (past max cut) to supply dirt. No fill">Borrow</button>
-      <button data-ft="fixed" title="Click a point, or a line (gateway, road, bank), held at its height">Fixed</button></div>
-    <div id="ftList"></div>
-    <div class="hint" id="ftHint">Features apply to every Variable or Drain design they touch.</div>
-  </div>
   <div id="drains">
     <div class="row2"><h3 style="flex:1">Drains</h3><button id="bDrawDrain" title="Click points from the inlet to the outlet">＋ Draw drain</button></div>
     <div id="drList"></div>
@@ -339,19 +347,16 @@
         <button class="warn" id="drDel">Delete drain</button></div>
     </div>
   </div>
-  <div id="water">
-    <h3 id="wHead">Water on natural</h3>
-    <div class="row2">
-      <button id="bFlow" title="Flow lines: thicker = more catchment">Flow</button>
-      <button id="bPond" title="Hollows that hold water, filled to where they spill">Ponding</button>
-      <select id="wScope"><option value="survey">Whole survey</option><option value="sec">This section</option></select>
-    </div>
-    <div class="row2 hint">
-      Lines ≥ <input type="number" id="wCatch" value="0.5" min="0.05" step="0.1" title="Smallest catchment that gets a flow line"> ha
-      · ponds ≥ <input type="number" id="wDepth" value="2" min="0" step="1" title="Shallower water is ignored"> cm
-    </div>
-    <div class="hint" id="wSum"></div>
-    <table id="pondT"></table>
+  <div id="feats">
+    <h3>Features</h3>
+    <div class="seg"><button data-ft="nogo" title="Draw an area with no cut (shallow topsoil, pipes)">No-go</button>
+      <button data-ft="cutonly" title="Draw an area with no fill">Cut only</button>
+      <button data-ft="borrow" title="Draw an area that may be dug deeper (past max cut) to supply dirt. No fill">Borrow</button>
+      <button data-ft="fixed" title="Click a point, or a line (gateway, road, bank), held at its height">Fixed</button></div>
+    <div id="ftList"></div>
+    <div class="hint" id="ftHint">Features apply to every Variable or Drain design they touch.</div>
+  </div>
+  <div id="pfSec">
     <div id="pfBox">
       <h3>Fix a pond</h3>
       <div class="row2">
@@ -689,8 +694,9 @@ async function load(id) {
   fit();
   const isProj = id.startsWith('project:');
   $('panel').style.display = isProj ? 'flex' : 'none';
-  selId = null; G = null; DZ = null; W = null; wFlow = wPond = false; renderWater(); endDraw();
+  selId = null; G = null; DZ = null; W = null; WCACHE.clear(); renderWater(); endDraw();
   setSecs(isProj ? await pywebview.api.sections() : {ok: true, sections: [], ezigrade: [], project: null});
+  loadWater();                             // water is on by default (step 17)
 }
 
 // Pan / zoom
@@ -1173,7 +1179,21 @@ $('bHelp').onclick = () => setExplain(!document.body.classList.contains('explain
 $('bCF').onclick = () => { showCF = !showCF; renderDesign(); draw(); };
 
 // ---------- Water on natural (step 3): flow lines + ponding, computed in Python on a grid. ----------
-let W = null, wFlow = false, wPond = false, pondSel = null, wReq = 0;
+let W = null, wFlow = true, wPond = true, pondSel = null, wReq = 0, wMore = false;
+// Water (plan 3, step 17): on by default, on the ground the map shows. One request per state: the map and
+// the 3D view share it. Natural over the whole survey doesn't change with events, so it's kept across them.
+const WCACHE = new Map();
+function waterGet(scope, on) {
+  const ev = on === 'natural' && scope === 'survey' ? '' : (TL ? TL.events.length : '');
+  const key = [scope, on, ev, $('wCatch').value, $('wDepth').value, $('dSpacing').value].join('|');
+  if (!WCACHE.has(key)) {
+    if (WCACHE.size > 6) WCACHE.delete(WCACHE.keys().next().value);
+    const pr = pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5, on)
+      .then(r => { if (!r.ok) WCACHE.delete(key); return r; });
+    WCACHE.set(key, pr);
+  }
+  return WCACHE.get(key).then(r => ({...r, key}));
+}
 function cellXY(c) {            // flat index → map metres (cell centre)
   const i = Math.floor(c / W.nu), j = c % W.nu, t = W.bearing * Math.PI / 180, s = W.spacing;
   return [W.origin[0] + s * (j * Math.sin(t) + i * Math.cos(t)), W.origin[1] + s * (j * Math.cos(t) - i * Math.sin(t))];
@@ -1190,11 +1210,12 @@ async function loadWater() {
   if (scope === 'sec') { if (!sel()) { $('wSum').textContent = 'Pick a section, or choose Whole survey.'; W = null; draw(); return; } scope = sel().id; }
   const t = performance.now();
   const on = typeof MAPV !== 'undefined' && MAPV !== 'natural' ? 'design' : 'natural';
-  $('wHead').textContent = on === 'design' ? 'Water on design (finished ground)' : 'Water on natural';
+  $('wHead').textContent = on === 'design' ? 'Water on finished' : 'Water on natural';
   const req = ++wReq;
-  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5, on);
+  const r = await waterGet(scope, on);
   if (req !== wReq) return;                // a newer request (view switch, new event) is on its way
   if (!r.ok) { flash(r.msg); renderDesign(); return; }
+  if (W && W.key === r.key && W.pts) { renderWater(); draw(); return; }      // same water: keep what's drawn
   W = r; W.ms = Math.round(performance.now() - t); pondSel = null;
   W.pts = new Map(); W.wet.forEach((c, k) => W.pts.set(c, k));
   W.seg = W.from.map((c, k) => [cellXY(c), cellXY(W.to[k]), W.acc[k]]);
@@ -1206,10 +1227,13 @@ function renderWater() {
   if (!W) { $('wSum').textContent = ''; $('pondT').innerHTML = ''; return; }
   const P = W.ponds, vol = P.reduce((a, p) => a + p.volume_m3, 0), ha = P.reduce((a, p) => a + p.area_m2, 0) / 1e4;
   $('wSum').textContent = `${W.ha} ha at ${W.spacing} m · ${P.length} ponds, ${Math.round(vol).toLocaleString()} m³ over ${ha.toFixed(1)} ha · ${W.ms} ms`;
+  const show = wMore ? 12 : 5;
   $('pondT').innerHTML = !wPond || !P.length ? '' : '<tr><th>#</th><th>Depth</th><th>Area</th><th>m³</th></tr>' +
-    P.slice(0, 12).map(p => `<tr class="p ${p.id === pondSel ? 'on' : ''}" data-id="${p.id}"><td>${p.id}</td>
+    P.slice(0, show).map(p => `<tr class="p ${p.id === pondSel ? 'on' : ''}" data-id="${p.id}"><td>${p.id}</td>
       <td>${(p.max_depth * 100).toFixed(0)} cm</td><td>${(p.area_m2 / 1e4).toFixed(2)} ha</td><td>${p.volume_m3.toLocaleString()}</td></tr>`).join('') +
-    (P.length > 12 ? `<tr><td colspan="4" class="hint">+ ${P.length - 12} smaller</td></tr>` : '');
+    (P.length > show ? `<tr><td colspan="4" class="hint" id="pondMore" style="cursor:pointer">${wMore ? `+ ${P.length - show} smaller` : `▸ ${Math.min(12, P.length) - show} more` + (P.length > 12 ? ` (+ ${P.length - 12} smaller)` : '')}</td></tr>`
+      : wMore ? `<tr><td colspan="4" class="hint" id="pondMore" style="cursor:pointer">▾ fewer</td></tr>` : '');
+  if ($('pondMore')) $('pondMore').onclick = () => { wMore = !wMore; renderWater(); };
   for (const el of document.querySelectorAll('#pondT tr.p')) el.onclick = () => {
     const p = W.ponds[+el.dataset.id - 1]; pondSel = p.id;
     view.x = innerWidth / 2 - p.deepest_xy[0] * view.s; view.y = innerHeight / 2 + p.deepest_xy[1] * view.s;
@@ -2278,7 +2302,8 @@ loadTimeline = async function () {
   const n = TL ? TL.events.length : null;
   if (n === evSeen) return;
   const first = evSeen === null; evSeen = n;
-  if (!first && MAPV !== 'natural') { loadMapView(); if (wFlow || wPond) loadWater(); }
+  if (!first && MAPV !== 'natural') loadMapView();
+  if (!first && (wFlow || wPond)) loadWater();     // cached: natural over the whole survey doesn't refetch
 };
 
 // ----- Profile tool: draw a line, see natural vs design -----
@@ -2461,7 +2486,7 @@ selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(
 </script>
 <script>
 // ---------- 3D view (plan 3, step 15): natural and finished ground on a height grid, WebGL, no library. ----------
-const V3 = {on: false, show: 'fin', col: 'h', ex: 10, area: 'job', water: false, W: null, data: null, sid: null, busy: false,
+const V3 = {on: false, show: 'fin', col: 'h', ex: 10, area: 'job', water: true, W: null, data: null, sid: null, busy: false,
             cam: {az: 0, el: 30, dist: 1000, tx: 0, ty: 0}, gl: null};
 const v3f32 = b => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
 
@@ -2554,7 +2579,7 @@ async function v3Water() {
   if (V3.W && V3.W.key === key) { v3WaterGeom(); v3Draw(); return; }
   const req = V3.wReq = (V3.wReq || 0) + 1;
   $('v3Wat').textContent = '💧 Water…';
-  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5, on);
+  const r = await waterGet(scope, on);
   $('v3Wat').textContent = '💧 Water';
   if (req !== V3.wReq) return;
   if (!r.ok) { flash(r.msg); return; }

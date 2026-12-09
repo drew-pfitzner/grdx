@@ -128,9 +128,10 @@ def report(g, d, info: dict) -> dict:
     return out
 
 
-def totals(sections: list[dict], drains: list[dict] | None = None) -> dict:
+def totals(sections: list[dict], drains: list[dict] | None = None, blends: dict | None = None) -> dict:
     """Whole-paddock totals over every section with a design. Bank m³; the job is in balance when
-    total cut = ratio × total fill (each section's own ratio, weighted by its fill)."""
+    total cut = ratio × total fill (each section's own ratio, weighted by its fill).
+    blends: {section id: blend stats}; each blend's dirt counts at its section's ratio, as in the report."""
     rows, ha, cut, fill, need, borrow, imp = [], 0.0, 0, 0, 0.0, 0, 0.0
     missing = []
     for s in sections:
@@ -144,6 +145,11 @@ def totals(sections: list[dict], drains: list[dict] | None = None) -> dict:
         cut += st["cut_m3"]
         fill += st["fill_m3"]
         need += r * st["fill_m3"]
+        b = (blends or {}).get(s["id"])
+        if b:
+            cut += b["cut_m3"]
+            fill += b["fill_m3"]
+            need += r * b["fill_m3"]
         borrow += (rec.get("work") or {}).get("borrow_m3", 0)
         imp += float(rec.get("import_m3") or 0)
         rows.append({"id": s["id"], "name": s["name"], "ha": st["ha"], "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"],

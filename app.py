@@ -83,8 +83,15 @@ class Api:
             s = {**s, "hinge_stale": any(fps.get(h["id"]) != h["fp"] for h in hs)}
             out.append({**s, "ha": round(area_m2(s["coords"]) / 1e4, 2), **f})
         ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
-        return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out),
+        return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out, blends=self._blend_stats()),
                 "events": len(self.secs.log.events())}
+
+    def _blend_stats(self):
+        """{section id: blend stats} for the paddock totals (cached per event with the bands)."""
+        try:
+            return {k: v["stats"] for k, v in self._bands().items() if v}
+        except Exception:
+            return {}
 
     def _do(self, fn, *a):
         try:

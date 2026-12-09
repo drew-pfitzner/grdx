@@ -57,7 +57,7 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       cell's step × its share of the band area (linear while the lean cap isn't hit). A tick "Balance
       with the blend" (on) for the old way. Report: S3 + blend at 1.3, "in balance". Re-test the
       speed targets (preview < 1 s, full 5 m solve < 10 s). Works for every method, not just Drain.
-- [ ] **17. Water always on, as map chips** (Drew, 2026-12-10). Flow lines and ponds on by default,
+- [x] **17. Water always on, as map chips** (Drew, 2026-12-10). Flow lines and ponds on by default,
       on whatever ground the map shows (natural or design). Two small chips on the map (top bar or
       a corner): 💧 Flow, ◯ Ponds, to turn each off. Move the water settings (lines ≥ ha, ponds ≥ cm,
       scope) and the pond list up the side panel, above Sections' detail; Fix a pond stays below.
@@ -77,6 +77,11 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 - **Drew check:** is the "Show grid" button (section heights before a design) still wanted?
 
 ## Handover notes
+
+**Step 17 (2026-12-10).** 💧 Flow / ◯ Ponds chips in the top bar (`#wChips`, on by default; the old panel buttons are gone). `waterGet(scope, on)` caches one promise per scope/ground/event/settings, shared by the map and 3D (3D water now on by default too); natural over the whole survey is kept across events. Panel order: Sections list → paddock totals → Water (scope, lines ≥, ponds ≥, 5 ponds, ▸ more) → section detail → Drains → Features → Fix a pond → Report.
+Also: paddock totals now count each blend (`workflow.totals(blends=)`, as the report does): WPN copy S3 reads 7,075 / 5,433 · in balance. WPN copy: startup 1 water request, Design view +1, back to Natural 0 (0.1 s), 3D 0, an event +1. No JS errors; tests 89 pass (`lpx` old); selftest OK.
+Gotcha: `TL` (timeline) gives the event count for the cache key; before it loads, the key has no event part.
+Files: ui/app.html (chips, `waterGet`, panel order), app.py (`_blend_stats`), grdx/workflow.py.
 
 **Step 16 (2026-12-10).** `Api._solve`: the blend is in the solve. Each section cell counts (1 + band cells leaning on it) in the balance row and the cost (`blend.edge_share`, `mult` in `lpgrid._stage`, `w` in `design.balance`); then the real band is measured and the leftover goes in as an import (`_blend_m3`). Variable/Drain: a 20 m pass first for the band widths, one fine solve, then a level lift of ≤ 1 cm (`nudge`) instead of a second solve. Saved as `rec["blend_bal"]` (ratio, rounds, lift_mm). Tick "Balance with the blend" (`bBal`); with it on, changing the blend re-solves. Stats bar and report say "S3 + blend at 1.30 · in balance".
 WPN copy: S3 now 7,075 / 5,433 = 1.30 with blend (was 9,881 / 5,203, take away 3,117), 3.0 s. Temp 50 ha square: Variable 5 m 8.1 s (old way 7.6), Drain 6.2 s, 20 m previews 0.3 s. Tests 89 pass (`lpx` one still fails, old). Selftest OK.
