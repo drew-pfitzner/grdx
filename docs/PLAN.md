@@ -69,6 +69,6 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 
 **Step 10 (2026-12-09).** `grdx/blend.py`: outside the outline design = natural + Δ·(1 − d/W), Δ = edge step, W = blend m, widened so |Δ|/W ≤ max % (≤ 5×). Stops inside any designed section. In `Api._ground` (so maps, water, profile, export, report map), `_layers()` cached per event; band cells in the design preview, export points, and a "<name> blend" report line. UI: Blend m / max % in the design panel; changing it on a saved design = one event (`set_blend`), no re-solve.
 WPN S1 20 m / 1 %: step at outline ≤ 7.5 mm, lean ≤ 1.00 %, 7 mm at the outer edge, 169/57 m³, 0.02 s; no new ponds outside S1.
-Gotcha: cell-to-cell grade in the band reaches 1.85 % (p99 0.99): the section's own kinks along the edge fan out and fade. Designs from before step 10 have no blend (box shows 0). UI not checked in headless Chrome yet.
+Gotcha: cell-to-cell grade in the band reaches 1.85 % (p99 0.99): the section's own kinks along the edge fan out and fade. Designs from before step 10 have no blend (box shows 0). Headless Chrome on a WPN copy: boxes → one event, panel + report lines right, no JS errors; the older Paddock block still leaves blends out. Selftest OK.
 Files: grdx/blend.py (new), app.py, grdx/report.py, grdx/sections.py (`set_blend`), grdx/workflow.py (fingerprint skips blend), ui/app.html.
 
