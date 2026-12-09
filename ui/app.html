@@ -175,6 +175,7 @@
   <b>GRDX</b>
   <select id="src"></select>
   <button id="bProf" title="Draw a line across the map to see natural and design along it">📈 Profile</button>
+  <button id="bSurf" title="Fill the whole survey with colour by height, with hill-shade so rises and gullies stand out. Natural ground">⛰ Surface</button>
   <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
   <span id="satNote" style="display:none">Imagery © Esri</span>
   <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
@@ -401,7 +402,8 @@ function draw() {
   if (typeof drawSat === 'function') drawSat();
   const n = D.x.length, dot = Math.max(1.5, Math.min(6, view.s * 2.2));
   ctx.globalAlpha = typeof SAT_ON !== 'undefined' && SAT_ON ? 0.55 : 1;
-  for (let i = 0; i < n; i++) {
+  const surf = typeof drawRelief === 'function' && drawRelief();     // Surface view replaces the dots
+  for (let i = 0; i < (surf ? 0 : n); i++) {
     const px = sx(D.x[i]), py = sy(D.y[i]);
     if (px < -dot || py < -dot || px > innerWidth + dot || py > innerHeight + dot) continue;
     ctx.fillStyle = cols[i];
@@ -1077,15 +1079,40 @@ function renderWater() {
     renderWater(); draw();
   };
 }
+// Water by depth: shallow = pale aqua, deep = blue → violet. Nothing in the terrain ramp is that
+// violet, so ponds read even in the blue low ground. The rim of each pond is drawn bright.
+const WSTOPS = [[0, 150, 235, 255, .55], [.15, 60, 160, 255, .75], [.35, 30, 90, 230, .85], [.6, 70, 40, 190, .92]];
+function wcol(d) {
+  if (d >= WSTOPS.at(-1)[0]) return WSTOPS.at(-1).slice(1);
+  for (let i = 1; i < WSTOPS.length; i++) if (d <= WSTOPS[i][0]) {
+    const a = WSTOPS[i - 1], b = WSTOPS[i], k = Math.max(0, (d - a[0]) / (b[0] - a[0]));
+    return [1, 2, 3, 4].map(j => a[j] + k * (b[j] - a[j]));
+  }
+}
+function pondImage() {
+  const c = document.createElement('canvas'); c.width = W.nu; c.height = W.nv;
+  const cx = c.getContext('2d'), im = cx.createImageData(W.nu, W.nv), px = im.data;
+  const lab = new Int32Array(W.nu * W.nv); W.wet.forEach((f, k) => { lab[f] = W.pid[k]; });
+  W.wet.forEach((f, k) => {
+    const i = Math.floor(f / W.nu), j = f % W.nu, id = lab[f], on = id === pondSel;
+    const rim = (i === 0 || lab[f - W.nu] !== id) || (i === W.nv - 1 || lab[f + W.nu] !== id) ||
+                (j === 0 || lab[f - 1] !== id) || (j === W.nu - 1 || lab[f + 1] !== id);
+    let [R, G, B, A] = wcol(W.depth[k]);
+    if (rim) [R, G, B, A] = on ? [255, 209, 102, 1] : [205, 245, 255, .95];
+    else if (on) [R, G, B] = [R * .6 + 102, G * .6 + 90, B * .6 + 40];   // the picked pond, warmer
+    const o = f * 4; px[o] = R; px[o + 1] = G; px[o + 2] = B; px[o + 3] = A * 255;
+  });
+  cx.putImageData(im, 0, 0); return c;
+}
 function drawWater() {
   if (!W) return;
-  const h = W.spacing * view.s / 2 + 0.5;
-  if (wPond) for (let k = 0; k < W.wet.length; k++) {
-    const [x, y] = W.cells_xy[k], px = sx(x), py = sy(y);
-    if (px < -h || py < -h || px > innerWidth + h || py > innerHeight + h) continue;
-    const a = Math.min(0.85, 0.25 + W.depth[k] * 2.5), on = W.pid[k] === pondSel;
-    ctx.fillStyle = on ? `rgba(120,220,255,${a})` : `rgba(40,130,255,${a})`;
-    ctx.fillRect(px - h, py - h, 2 * h, 2 * h);
+  if (wPond) {                            // one picture, one pixel per cell, drawn with the grid's own turn
+    if (!W.img || W.imgSel !== pondSel) { W.img = pondImage(); W.imgSel = pondSel; }
+    const r = devicePixelRatio || 1, t = W.bearing * Math.PI / 180, k = r * view.s * W.spacing;
+    ctx.setTransform(k * Math.sin(t), -k * Math.cos(t), k * Math.cos(t), k * Math.sin(t),
+                     r * sx(W.origin[0]), r * sy(W.origin[1]));
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(W.img, -0.5, -0.5);
+    ctx.setTransform(r, 0, 0, r, 0, 0);
   }
   if (wFlow) {
     const amin = Math.max(1, (+$('wCatch').value || 0.5) * 1e4);
@@ -1992,6 +2019,44 @@ $('bSat').onclick = () => { setSat(!SAT_ON); pywebview.api.pref_flag('satellite'
 const _load9 = load;
 load = async function (id) { SAT = null; LP = null; showLP(); await _load9(id); if (SAT_ON) setSat(true); };
 
+// ----- Surface view: the whole survey filled by height from the triangles, with hill-shade -----
+let SURF_ON = false, RL = null, rlBusy = false;
+function reliefImage(r) {             // one pixel per cell; row 0 of the picture is the north edge
+  const z = new Uint16Array(Uint8Array.from(atob(r.z), c => c.charCodeAt(0)).buffer);
+  const sh = Uint8Array.from(atob(r.shade), c => c.charCodeAt(0));
+  const c = document.createElement('canvas'); c.width = r.nu; c.height = r.nv;
+  const cx = c.getContext('2d'), im = cx.createImageData(r.nu, r.nv), px = im.data;
+  for (let j = 0; j < r.nv; j++) for (let i = 0; i < r.nu; i++) {
+    const k = j * r.nu + i, o = ((r.nv - 1 - j) * r.nu + i) * 4;
+    if (z[k] === 65535) continue;
+    const t = sh[k] / 100, dk = 0.3 + 0.7 * Math.min(t, 1), br = Math.max(t - 1, 0) * 0.6;
+    const col = ramp((r.z0 + z[k] / 1000 - lo) / (hi - lo));
+    for (let q = 0; q < 3; q++) px[o + q] = col[q] * dk + (255 - col[q]) * br;
+    px[o + 3] = 255;
+  }
+  cx.putImageData(im, 0, 0); return c;
+}
+function drawRelief() {
+  if (!SURF_ON || !RL) return false;
+  const sp = RL.spacing, w = RL.nu * sp * view.s, h = RL.nv * sp * view.s;
+  ctx.globalAlpha = SAT_ON ? 0.7 : 1; ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(RL.img, sx(-sp / 2), sy((RL.nv - 0.5) * sp), w, h);
+  ctx.globalAlpha = 1; return true;
+}
+async function setSurf(on) {
+  SURF_ON = on; $('bSurf').classList.toggle('on', on);
+  if (on && D && !RL && !rlBusy) {
+    rlBusy = true; $('bSurf').textContent = '⛰ Building…';
+    const r = await pywebview.api.relief(); rlBusy = false; $('bSurf').textContent = '⛰ Surface';
+    if (!r.ok) { flash(r.msg); SURF_ON = false; $('bSurf').classList.remove('on'); return; }
+    RL = r; RL.img = reliefImage(r);
+  }
+  draw();
+}
+$('bSurf').onclick = () => { setSurf(!SURF_ON); pywebview.api.pref_flag('surface', SURF_ON); };
+const _loadS = load;
+load = async function (id) { RL = null; await _loadS(id); if (SURF_ON) setSurf(true); };
+
 // ----- Profile tool: draw a line, see natural vs design -----
 let LP = null, LPX = null, lpHover = null;
 $('bProf').onclick = () => {
@@ -2167,6 +2232,7 @@ selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(
   while (!window.pywebview || !pywebview.api || !pywebview.api.prefs) await new Promise(r => setTimeout(r, 50));
   const p = await pywebview.api.prefs(); applyPrefs(p);
   if (p.satellite) setSat(true);
+  if (p.surface) setSurf(true);
 })();
 </script>
 </body>

@@ -14,7 +14,7 @@ from pathlib import Path
 # What a preset may hold (the per-section boxes). Exits and bearing are site-specific, so they stay out.
 KEYS = ("method", "main_pct", "cross_pct", "ratio", "spacing", "main_min", "main_max", "cross_min", "cross_max",
         "smooth", "max_cut", "max_fill", "min_z", "max_z", "import_m3", "knot", "drain_min", "hinge_tol", "fixed_tol")
-EMPTY = {"presets": {}, "default": None, "satellite": False}
+EMPTY = {"presets": {}, "default": None, "satellite": False, "surface": False}
 
 
 def load(path: Path) -> dict:

@@ -220,6 +220,8 @@ are not published, so they are left out unless needed.
       KML, CSV, GeoJSON, LandXML. **Drew test:** load an export onto the controller in the tractor.
 - [x] **9. Polish + app.** Profile tool, satellite background, undo, saved defaults, build `.app`
       for the Dock.
+- [x] **9b. Surface view (Drew, 2026-12-09).** ⛰ Surface button: the whole survey filled by height
+      from the triangles, with hill-shade, in place of the dots.
 
 ## Answered (Drew, 2026-12-09)
 
@@ -311,3 +313,7 @@ Not done: the **Drew test** (open the file in EziGrade, then load it on the trac
 **Step 9 (2026-12-09).** 📈 Profile (top bar): click a line, Enter → natural vs design (sections + drains cut in) with cut/fill shading, hover reads a point and rings it on the map, refreshes after any design change/undo (`grdx/profile.py`, `Api.profile`, 0.03 s for 5.6 km). 🛰 Satellite: Esri World Imagery tiles under the dots (dots at 55 %), one canvas affine per tile from a Mercator→MGA fit (`sat_frame`, 0.6 m worst misfit on WPN; lines up with fences in the screenshot), parent tile stretched while loading. Presets: Design block row (pick = one event, ⌘Z undoes; Save…, ★ = start new sections from it) in `projects/prefs.json` (`grdx/prefs.py`, exits/bearing left out). Undo was already done in 4b.
 `build_app.sh` → ~/Applications/GRDX.app + Dock; code in the bundle, data from the repo folder via git-ignored `packaging/home.txt`. `GRDX selftest` in the bundle checks numba, HiGHS, satellite, profile. Gotchas: numba `cache=True` needs grdx/*.py in the bundle (added as data) and `NUMBA_CACHE_DIR` = ~/Library/Caches/GRDX; first launch asks for OneDrive access (survey folder). Rebuild after any code change.
 Files: grdx/profile.py, grdx/prefs.py (new), app.py, grdx/project.py (frozen paths), ui/app.html (3rd script), build_app.sh, packaging/make_icon.py + icon.icns, tests/test_polish.py (3 new, 80 pass). All plan steps done; open: Drew test of .ezigrade on the controller.
+
+**Step 9b (2026-12-09).** ⛰ Surface (top bar, remembered in prefs): whole survey as a 3 m north-up raster from the TIN (cells > 30 m from a point left blank), hill-shade lit from the NW, height stretched so the steepest 10 % reads (×34 on WPN). Drawn instead of the dots, 70 % over satellite. Ponds now one smooth picture: aqua (shallow) → blue → violet (60 cm+), bright rim; picked pond warm with an amber rim (`pondImage`). WPN: 1014×894 cells, 0.4 s, 3.5 MB sent once and cached.
+Gotcha: shows natural only, not the design. Not seen in the live app yet (checked with a test render that uses the same colours). Rebuild GRDX.app to get it.
+Pond fix (Drew's test): the grown section and the drain path now stay on surveyed ground (`on_survey`: inside the TIN and ≤ 30 m from a point; all 4 cell corners); an exit off the survey is refused. Files: grdx/surface.py (`relief`), grdx/prefs.py (`surface` flag), app.py (`Api.relief`, selftest), ui/app.html. 80 tests pass.

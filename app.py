@@ -15,7 +15,7 @@ import webview
 from grdx import project
 from grdx.readers import read_any, read_ezigrade
 from grdx.sections import Sections, area_m2
-from grdx.surface import Surface, make_grid, plane_fit, survey_grid
+from grdx.surface import Surface, make_grid, plane_fit, survey_grid, relief
 from grdx.water import Water
 from grdx import design as plane
 from grdx.lpgrid import NoAnswer
@@ -752,6 +752,25 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    def relief(self):
+        """Whole-survey surface + hill-shade for the map's Surface view (natural ground).
+        Sent as base64: height as uint16 mm above z0 (65535 = off the survey), shade as uint8 (100 = flat)."""
+        try:
+            import base64
+            if getattr(self, "_relief", None) is None:
+                surf = self.surf or Surface(self.pts)
+                r = relief(surf)
+                z = r["z"]
+                z0 = float(np.nanmin(z))
+                mm = np.where(np.isfinite(z), np.clip(np.round((z - z0) * 1000), 0, 65534), 65535)
+                self._relief = {"ok": True, "spacing": r["spacing"], "nu": r["nu"], "nv": r["nv"],
+                                "exaggeration": r["exaggeration"], "z0": z0,
+                                "z": base64.b64encode(mm.astype("<u2").tobytes()).decode(),
+                                "shade": base64.b64encode(np.round(r["shade"] * 100).astype(np.uint8).tobytes()).decode()}
+            return self._relief
+        except Exception as e:
+            return _err(e)
+
     def sources(self):
         """The default project first, then every readable file in the survey folder."""
         out = [{"id": "project:WPN", "label": "WPN project (from .path)"}]
@@ -764,10 +783,12 @@ class Api:
     def load(self, sid):
         try:
             kind, _, name = sid.partition(":")
+            self._relief = None
             if kind == "project":
                 return _pack(self._open_project(name))
             self.dir = self.surf = self.secs = None
-            return _pack(read_any(project.SURVEY_DIR / name))
+            self.pts = read_any(project.SURVEY_DIR / name)
+            return _pack(self.pts)
         except Exception as e:
             return _err(e)
 
@@ -792,6 +813,8 @@ def main():
         f = api.sat_frame(s["e_min"], s["n_min"], s["e_max"], s["n_max"], [s["e_min"], s["n_min"]])
         p = api.profile([[s["e_min"] + 100, s["n_min"] + 100], [s["e_max"] - 100, s["n_max"] - 100]])
         print("satellite fit", f.get("resid_m"), "m · profile", p.get("length"), "m · prefs", sorted(api.prefs()))
+        t = time.perf_counter(); rl = api.relief()
+        print("surface", rl["ok"] and f'{rl["nu"]}x{rl["nv"]} at {rl["spacing"]} m', f"{time.perf_counter() - t:.1f} s")
         print("projects at", project.PROJECTS)
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,

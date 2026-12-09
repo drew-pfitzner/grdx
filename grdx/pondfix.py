@@ -18,7 +18,7 @@ from scipy.sparse.csgraph import dijkstra
 
 from . import channel
 from .lpgrid import NoAnswer
-from .surface import Surface, make_grid
+from .surface import Surface, make_grid, on_survey
 from .water import Water
 
 FINE = 5.0               # grid for finding the pond and the path, m
@@ -41,7 +41,12 @@ def _window(surf: Surface, pts, spacing: float, margin: float = MARGIN):
     p = np.asarray(pts, float)
     lo, hi = p.min(0) - margin, p.max(0) + margin
     box = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]]
-    return make_grid(surf, box, spacing=spacing, bearing=0.0)
+    g = make_grid(surf, box, spacing=spacing, bearing=0.0)
+    h = spacing / 2                         # a cell counts only if all four corners are surveyed ground
+    g.survey = g.mask.copy()
+    for de, dn in ((-h, -h), (h, -h), (h, h), (-h, h)):
+        g.survey &= on_survey(surf, g.e + de, g.n + dn)
+    return g
 
 
 def find_pond(g, e: float, n: float) -> dict:
@@ -61,11 +66,13 @@ def find_pond(g, e: float, n: float) -> dict:
 
 
 def flow_path(g, start: tuple[int, int], end: tuple[int, int], floor: float) -> np.ndarray:
-    """Least-dig path (8 ways) from the pond floor to the exit: ground above the floor costs DIG × length,
-    ground off the survey ten times more. Returns [[E, N], ...] from pond to exit."""
+    """Least-dig path (8 ways) from the pond floor to the exit: ground above the floor costs DIG × length.
+    Only surveyed ground. Returns [[E, N], ...] from pond to exit."""
     nv, nu = g.mask.shape
-    over = np.maximum(g.z - floor, 0) * DIG + 1 + g.edge * 10
-    over = np.where(g.mask, over, np.inf).ravel()
+    over = np.maximum(g.z - floor, 0) * DIG + 1
+    ok = getattr(g, "survey", g.mask).copy()
+    ok[start] = ok[end] = True              # the pond floor and the exit cell always count
+    over = np.where(ok, over, np.inf).ravel()
     idx = np.arange(nv * nu).reshape(nv, nu)
     r, c, w = [], [], []
     for di, dj in ((0, 1), (1, 0), (1, 1), (1, -1)):
@@ -81,7 +88,7 @@ def flow_path(g, start: tuple[int, int], end: tuple[int, int], floor: float) -> 
     s, t = start[0] * nu + start[1], end[0] * nu + end[1]
     dist, pred = dijkstra(G, indices=s, return_predecessors=True)
     if not np.isfinite(dist[t]):
-        raise ValueError("No way from the pond to that exit")
+        raise ValueError("No way from the pond to that exit on surveyed ground")
     path = [t]
     while path[-1] != s:
         path.append(int(pred[path[-1]]))
@@ -243,7 +250,7 @@ def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: di
         d = np.minimum(d, np.hypot(g.e - x1 - t * dx, g.n - y1 - t * dy))
     tail = path[-1] - path[max(0, len(path) - 4)]
     ahead = ((g.e - to[0]) * tail[0] + (g.n - to[1]) * tail[1]) > 0
-    keep = g.mask & ~ahead
+    keep = g.survey & ~ahead                # never past the edge of the survey
     st = settings_for(mode, lim, pond, to, spacing)
     if work:
         st["_work"] = work
@@ -290,7 +297,9 @@ def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable"
     pond = find_pond(g5, float(pond_en[0]), float(pond_en[1]))
     if pond["mask"].flat[int(np.argmin(np.hypot(g5.e - to[0], g5.n - to[1])))]:
         raise ValueError("The exit is inside the pond. Click outside it, where the water should go.")
-    ii, jj = np.nonzero(g5.mask)
+    if not on_survey(surf, np.array([to[0]]), np.array([to[1]]))[0]:
+        raise ValueError("The exit is off the survey. Click on surveyed ground.")
+    ii, jj = np.nonzero(g5.survey)
     k = int(np.argmin(np.hypot(g5.e[ii, jj] - to[0], g5.n[ii, jj] - to[1])))
     path = flow_path(g5, pond["deepest"], (int(ii[k]), int(jj[k])), pond["floor"])
     path = simplify(path, FINE / 2)

@@ -34,6 +34,15 @@ class Surface:
         return self._f(np.asarray(e) - self.e0, np.asarray(n) - self.n0)
 
 
+def on_survey(surf: Surface, e, n, reach: float = 30.0) -> np.ndarray:
+    """True where the ground was surveyed: inside the triangles and within `reach` m of a point
+    (the outer triangles bridge empty notches; those don't count)."""
+    e, n = np.asarray(e, float), np.asarray(n, float)
+    ok = np.isfinite(surf.height(e, n))
+    d, _ = surf._kd.query(np.column_stack([e.ravel() - surf.e0, n.ravel() - surf.n0]))
+    return ok & (d.reshape(e.shape) <= reach)
+
+
 def inside(poly, e, n) -> np.ndarray:
     """Even-odd point-in-polygon, vectorised over the points."""
     p = np.asarray(poly, dtype=float)
@@ -131,3 +140,34 @@ def survey_grid(surf: Surface, spacing: float = 5.0, reach: float = 30.0) -> Gri
     g.z[far] = np.nan
     g.edge &= g.mask
     return g
+
+
+def relief(surf: Surface, spacing: float | None = None, reach: float = 30.0, max_cells: int = 1_500_000,
+           azimuth: float = 315.0, altitude: float = 45.0) -> dict:
+    """A north-up raster over the whole survey for the map's Surface view: height from the
+    triangles, plus a hill-shade. Row 0 is south, column 0 is west; x, y are relative to the
+    survey's south-west corner (the same frame the dots use). Cells more than `reach` m from a
+    survey point are NaN. Shade is 1.0 on flat ground, < 1 facing away from the light (north-west),
+    > 1 facing it. The height is stretched so the steeper 10% of the paddock reads clearly."""
+    w, h = surf.xy.max(axis=0)
+    if spacing is None:
+        spacing = max(1.0, float(np.ceil(np.sqrt(w * h / max_cells))))
+    x = np.arange(0.0, w + spacing, spacing)
+    y = np.arange(0.0, h + spacing, spacing)
+    X, Y = np.meshgrid(x, y)
+    d, idx = surf._kd.query(np.column_stack([X.ravel(), Y.ravel()]), distance_upper_bound=reach)
+    near = np.isfinite(d).reshape(X.shape)
+    z = np.full(X.shape, np.nan)
+    z[near] = surf._f(X[near], Y[near])
+    gap = near & np.isnan(z)                       # within reach of a point but outside the triangles
+    z[gap] = surf.z[idx.reshape(X.shape)[gap]]
+    gy, gx = np.gradient(z, spacing)               # rise per metre, north and east
+    slope = np.hypot(gx, gy)
+    s90 = np.nanpercentile(slope, 90) if np.isfinite(slope).any() else 0.0
+    k = np.tan(np.radians(30)) / s90 if s90 > 0 else 1.0
+    a, b = np.radians(azimuth), np.radians(altitude)
+    lx, ly, lz = np.sin(a) * np.cos(b), np.cos(a) * np.cos(b), np.sin(b)
+    shade = (-k * gx * lx - k * gy * ly + lz) / np.sqrt(1 + (k * gx) ** 2 + (k * gy) ** 2) / lz
+    shade = np.where(np.isfinite(shade), np.clip(shade, 0, 2.5), 1.0)
+    return {"spacing": float(spacing), "nu": len(x), "nv": len(y), "z": z, "shade": shade,
+            "exaggeration": round(float(k), 1)}
