@@ -160,3 +160,29 @@ def test_drain_as_exit():
     assert rec["drains"]["ok"]
     with pytest.raises(ValueError, match="doesn't touch"):
         channel.as_exits({**r, "path": [[401000, 6200000], [401000, 6200400]]}, SQ)
+
+
+def test_drain_line_exit_at_its_floor():
+    """12a: a drain with a floor, down a valley that runs through the middle of the knot squares. The field
+    falls into it from both sides, stays its min depth above the floor, and the finished ground (drain cut in)
+    has no ponds."""
+    from grdx.water import Water
+    rng = np.random.default_rng(5)
+    e, n = 400000 + rng.uniform(0, 400, 6000), 6200000 + rng.uniform(0, 400, 6000)
+    sf = Surface(Points(e, n, 100 - 0.002 * (e - 400000) + 0.004 * np.abs(n - 6200203)))
+    r = channel.new([[400000, 6200203], [400400, 6200203]], "V")
+    r["id"] = "D1"
+    ch, z = channel.best_fit(r, sf.height)
+    r["invert"] = {"ch": ch.tolist(), "z": z.tolist()}
+    ex = channel.as_exits(r, SQ, 20.0)
+    assert all(x["floor"] is not None and x["depth"] == 0.3 for x in ex)
+    t = time.perf_counter()
+    rec, g, d = plane.solve(sf, SQ, {"method": "drain", "spacing": 5.0, "exits": ex})
+    assert time.perf_counter() - t < 5
+    assert rec["drains"]["ok"] and rec["knots"] > 16 * 16                   # free cells by the drain
+    lc, least = drain.line(g, ex, 20.0)
+    assert len(lc) > 50 and (d.ravel()[lc] >= least - 1e-3).all()
+    xs = channel.sections(r, sf.height)
+    g.z[g.mask] = channel.burn(r, xs, g.e[g.mask], g.n[g.mask], d[g.mask])     # the finished ground
+    channel.carve(g, [(r, xs)])
+    assert Water(g.z, g.mask, g.spacing).ponds()[1] == []

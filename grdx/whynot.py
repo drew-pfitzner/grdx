@@ -193,6 +193,10 @@ def _fix(ctx: dict, k: str, t: float, q, X, keep, dimp) -> dict | None:
     if k == "inflow":                                       # step 11: the edge can't sit low enough
         return {"key": "inflow", "text": f"Can't take the water from outside: the edge would have to sit "
                 f"{max(t, 0.01):.2f} m above where it arrives. Leave that water out", "set": {"inflow": False}}
+    if k == "floor":                                        # 12a: the drain is the exit, at its own floor
+        return {"key": "floor", "text": f"The drain is too shallow here: the field beside it would have to sit "
+                f"{max(t, 0.01):.2f} m lower than its min depth allows. Deepen the drain, or use other exits",
+                "set": {}}
     if k == "exit":
         A = ctx["rows"][0]
         n0 = ctx["n_base"]

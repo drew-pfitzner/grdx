@@ -15,7 +15,7 @@ handover note (5 lines or fewer), stop.
 | `app.py` | `Api` for the UI. `_ground(on)` natural / sections over natural; `_finished()` the finished ground (sections + drains, cached per event); `_job_surface()` the export TIN |
 | `grdx/surface.py` | TIN `Surface`, `make_grid`, `survey_grid`, `tin_view` (map triangles) |
 | `grdx/design.py`, `lpgrid.py` | Plane / best-fit / Variable (LP, HiGHS) on a knot grid; `rebuild` a saved design |
-| `grdx/drain.py` | Drain to exit: flow tree, exits, `check` |
+| `grdx/drain.py` | Drain to exit: flow tree, exits, `check`; a drawn drain as a line exit (`line`, `band_rows`) |
 | `grdx/channel.py` | Drains: path, best-fit invert, cross sections, `burn` into a surface, `carve` into a water grid |
 | `grdx/workflow.py` | Locks, hinges (shared edge within 2 cm of a locked neighbour), features |
 | `grdx/pondfix.py` | Pond fix (natural or design) |
@@ -57,10 +57,11 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 - [ ] **12. Drains and surface together.** In Drain to exit, a drain line can be an exit along its
       whole length, not just a point. One solve shapes the surface **and** the drain floor (min grade,
       max depth, its outlet), and trades drain depth against surface dirt. The result saves as one
-      event: the section design + the drain. Split it if it's big: **12a** an existing drain as a
-      line exit at its current floor; **12b** the drain floor solved in the same LP.
+      event: the section design + the drain. Split it if it's big:
       **Test on WPN:** a field with a natural low line: compare surface alone vs. drain + surface
       (m³, time); Ponding on Design is clear.
+  - [x] **12a.** An existing drain as a line exit at its current floor.
+  - [ ] **12b.** The drain floor solved in the same LP (min grade, max depth, outlet); one event for both.
 
 ## Open
 
@@ -77,3 +78,8 @@ Files: grdx/blend.py (new), app.py, grdx/report.py, grdx/sections.py (`set_blend
 WPN copy: S2 drawn on S1's north edge, solved first with an exit 0.3 m below natural on the shared edge. S1 without: a 9 m³ pond (13 cm) on the shared edge; with: none, +39/+28 m³. Arrivals 0.45 s, S1 solve 0.5 s. The ~2,150 m³ pond at S1's exit 1 is there both ways (it straddles the exit, not the join).
 Gotcha: the preview solves on 20 m, so its ha differs (179 vs 145 at 5 m). A design isn't flagged when a neighbour changes later, so re-solve it by hand. S1 takes 134 ha at one entry right by its exit 1. Headless Chrome: panel text and the tick box work, no JS errors. Selftest OK.
 Files: grdx/inflow.py (new), app.py (`_ground` skip, `_arrivals`), grdx/workflow.py, grdx/lpgrid.py, grdx/whynot.py, ui/app.html, tests/test_inflow.py.
+
+**Step 12a (2026-12-10).** A drawn drain is now the exit along its line, not as 20 m squares: `drain.line` = cells it crosses, each held ≥ floor + the drain's min depth (exit points carry `floor`/`depth` from `channel.as_exits`). Inside the knot squares it runs through, cells (and the corner knot cells, and the line cells) get their own height (`free_cells`, extra LP columns), and `band_rows` makes them fall to the line (8 ways). Side cells fall into the square, and each corner knot sits ≥ its cell. `check`/`outlets_ks` count only the line.
+WPN copy: S1 + a drain on its low line: the old 6c answer said OK but left a 208 m³ pond on Design; now 687/528 m³ (surface alone 682/524) + 302 m³ drain, 0.6 s, no ponds. 50 ha test section + 919 m drain: alone 2,787/1,991 m³ in 5.4 s; with the drain 2,631/1,879 + 739 m³ drain in 6.2 s; no ponds either way.
+Gotcha: a bilinear square can't make a V, which is why the free cells are there. The 4-way band tree left a square that touched the drain only at a corner cut off. The drain's own report is on station centres, so its min depth can read 0.29 m. Old 6c designs are now checked on the line, so they may show stuck cells.
+Files: grdx/drain.py, grdx/lpgrid.py (free columns, `always` in stage 1, floor tags), grdx/channel.py (`as_exits` floor), grdx/whynot.py ("floor"), ui/app.html (exit text), tests/test_channel.py.

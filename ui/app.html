@@ -1710,7 +1710,9 @@ renderExits = function (d) {
   const dn = d && d.exit_drain;
   if (d) $('exDrain').value = dn && DRS.some(x => x.id === dn) ? dn : '';
   if (dn) { EXITS = null; $('bExAuto').classList.remove('on');
-    $('exList').innerHTML = `<div class="exRow"><b>↘</b><span class="hint">falls into ${esc(drOf(dn)?.name || dn)} (${d.exits.length} points along it)</span></div>`; }
+    const fl = d.exits.find(x => x.floor != null);       // 12a: the whole line is the exit, at its floor
+    $('exList').innerHTML = `<div class="exRow"><b>↘</b><span class="hint">falls into ${esc(drOf(dn)?.name || dn)} along its length`
+      + (fl ? `, at its floor (field kept ${fl.depth} m above it)` : ' (best fit the drain first to hold its floor)') + `</span></div>`; }
   // step 11: water from outside
   const inf = d && d.inflow, box = $('drainIn');
   if (d) $('exIn').checked = !(inf && inf.off);

@@ -369,8 +369,10 @@ def write_csv(xs: dict, path: Path) -> Path:
 
 
 def as_exits(rec: dict, coords, ks: float = 20.0) -> list[dict]:
-    """A drain used as a section's exit line: a free exit every knot step where the drain is in (or
-    within half a knot of) the section. The section then falls into the drain (step 6 sinks)."""
+    """A drain used as a section's exit line: an exit every half knot step where the drain is in (or
+    within half a knot of) the section. The section then falls into the drain (step 6 sinks). Step 12a:
+    each point also carries the drain's saved floor there and its min depth, so the field next to the
+    drain sits at least that far above the floor (see drain.line)."""
     from .surface import inside
     p = np.asarray(rec["path"], float)
     cv = chainage(p)
@@ -388,7 +390,14 @@ def as_exits(rec: dict, coords, ks: float = 20.0) -> list[dict]:
     keep = ins | (d <= ks / 2)
     if not keep.any():
         raise ValueError(f"Drain {rec['name']} doesn't touch this section")
-    return [{"e": round(float(a), 2), "n": round(float(b), 2), "drain": rec.get("id"), "sink": True} for a, b in zip(e[keep], n[keep])]
+    out = [{"e": round(float(a), 2), "n": round(float(b), 2), "drain": rec.get("id"), "sink": True} for a, b in zip(e[keep], n[keep])]
+    inv = rec.get("invert") or {}
+    if inv.get("ch") and not inv.get("stale"):
+        fl = np.interp(ch[keep], inv["ch"], inv["z"])
+        dep = _num({**PROFILE, **rec.get("profile", {})}["min_depth"], 0.0)
+        for x, f in zip(out, fl):
+            x["floor"], x["depth"] = round(float(f), 3), dep
+    return out
 
 
 def grid_sampler(g, d):
