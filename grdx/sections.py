@@ -55,7 +55,13 @@ def _apply(s: dict, ev: dict) -> None:
             s[t]["design"] = {**s[t]["design"], "stale": True}
     elif k in ("design.set", "design.reset"):
         if d:
+            d = dict(d)
+            dr = d.pop("_drain", None)           # 12b: the drain floor solved with it, in the same event
             s[t]["design"] = d
+            if dr and dr.get("id") in s:
+                s[dr["id"]]["invert"] = copy.deepcopy(dr["invert"])
+                if dr.get("stats"):
+                    s[dr["id"]]["stats"] = copy.deepcopy(dr["stats"])
         else:                                  # whole section back to natural
             s[t].pop("design", None)
     elif k == "section.rename":
@@ -255,12 +261,19 @@ class Sections:
             text = f"Variable slope on {name}: main {g[0]:.3f}–{g[1]:.3f} %"
             if rec["method"] == "drain":
                 dr = rec["drains"]
-                text = (f"Drain to {len(rec['exits'])} exit{'s' * (len(rec['exits']) > 1)} on {name}: "
+                fl = rec.get("drain_floor")
+                into = (f"into {fl.get('name') or fl['id']} (its floor too, cut {fl['stats']['cut_m3']:,} m³)" if fl and fl.get("stats")
+                        else f"to {len(rec['exits'])} exit{'s' * (len(rec['exits']) > 1)}")
+                text = (f"Drain {into} on {name}: "
                         + ("every cell drains" if dr["ok"] else f"{dr['stuck_m2']:,} m² doesn't drain"))
         else:
             how = "Best-fit plane" if rec["method"] == "bestfit" else "Plane"
             text = f"{how} on {name}: {rec['main_pct']:.3f} % main, {rec['cross_pct']:.3f} % cross"
-        self._commit("design.set", sid, rec, f"{text} · cut {st['cut_m3']:,} / fill {st['fill_m3']:,} m³")
+        data = rec
+        fl = rec.get("drain_floor")
+        if fl and fl.get("id") in self.drains():           # 12b: the drain's new floor goes in the same event
+            data = {**rec, "_drain": {"id": fl["id"], "invert": {"ch": fl["ch"], "z": fl["z"]}, "stats": fl.get("stats")}}
+        self._commit("design.set", sid, data, f"{text} · cut {st['cut_m3']:,} / fill {st['fill_m3']:,} m³")
         self._write_result(sid, grid, design)
 
     def set_blend(self, sid: str, rec: dict, label: str) -> None:

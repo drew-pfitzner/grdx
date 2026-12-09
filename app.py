@@ -146,6 +146,9 @@ class Api:
                 rec, g, d = plane.solve(self.surf, s["coords"], st)
                 if st.get("exit_drain"):
                     rec["exit_drain"] = st["exit_drain"]
+                    rec["shape_drain"] = "_floor" in st
+                    if rec.get("drain_floor"):
+                        rec["drain_floor"]["stats"] = self._floor_stats(s, rec["drain_floor"], g, d)
                 if "blend" in st:
                     rec["blend"] = blend.clean(st["blend"])
                 w = st.get("_work")
@@ -186,9 +189,28 @@ class Api:
             if not dr:
                 raise ValueError(f"No drain {st['exit_drain']}")
             st["exits"] = channel.as_exits(dr, s["coords"], float(st.get("knot") or 20))
+            if st.get("shape_drain", True) is not False:         # 12b: its floor is solved with the section
+                base = self._ground(dr.get("on", "design"), skip=s["id"])
+                st["_floor"] = channel.floor_spec(dr, base, float(st.get("spacing") or 5))
         if st.get("method") == "drain" and st.get("inflow") is not False:
             st["_work"]["inflow"] = self._arrivals(s, float(st.get("spacing") or 5))
         return st
+
+    def _floor_stats(self, s, fl, g, d):
+        """The drain's own report with the floor the section solve gave it (12b), cut into the finished
+        ground with this design in place."""
+        dr = {**self.secs.drains()[fl["id"]], "invert": {"ch": fl["ch"], "z": fl["z"]}}
+        base, smp = self._ground(dr.get("on", "design"), skip=s["id"]), channel.grid_sampler(g, d)
+        if dr.get("on", "design") == "design":
+            def ground(e, n):
+                z = base(e, n)
+                k = inside(s["coords"], e, n)
+                if k.any():
+                    z[k] = smp(np.asarray(e)[k], np.asarray(n)[k])
+                return z
+        else:
+            ground = base
+        return channel.report(dr, channel.sections(dr, ground))
 
     def _arrivals(self, s, spacing):
         """Water that runs into this section from outside (step 11), on the finished ground without it:

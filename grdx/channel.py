@@ -27,7 +27,7 @@ from scipy.optimize import linprog
 from scipy import sparse
 
 PROFILE = {"inlet_z": None, "outlet_z": None, "min_grade": 0.05, "max_grade": None, "min_depth": 0.3,
-           "smooth": None, "step": 2.0, "pins": []}
+           "max_depth": None, "smooth": None, "step": 2.0, "pins": []}
 BANK = {"on": False, "h": 0.4, "top": 1.0, "batter": 3.0, "gap": 1.0}
 SHAPE = {"ch": 0.0, "type": "trap", "base": 1.0, "bl": 3.0, "br": 3.0, "edge": "field", "width": 12.0,
          "bank_l": BANK, "bank_r": BANK}
@@ -247,7 +247,8 @@ def best_fit(rec: dict, base) -> tuple[np.ndarray, np.ndarray]:
             a, c = dch[i], dch[i + 1]
             lim = sm / 100 * (a + c) / 2 / 100
             row([i, i + 1, i + 2], [1 / a, -1 / a - 1 / c, 1 / c], -lim, lim)
-    bounds = [(None, float(gi) - mind if mind else None) for gi in g] + [(0, None)] * N
+    maxd = _num(prof.get("max_depth"))
+    bounds = [(None if maxd is None else float(gi) - maxd, float(gi) - mind if mind else None) for gi in g] + [(0, None)] * N
     fix = {}
     if _num(prof["inlet_z"]) is not None:
         fix[0] = float(prof["inlet_z"])
@@ -275,6 +276,35 @@ def best_fit(rec: dict, base) -> tuple[np.ndarray, np.ndarray]:
     return ch, res.x[:N]
 
 
+def floor_spec(rec: dict, base, step: float) -> dict:
+    """A drain's floor as LP columns in a section's Drain to exit solve (step 12b): its stations (every
+    `step` m and each bend, the whole drain, inlet to outlet), the ground there (`base`, the finished
+    ground without the section being solved), the shape (base width, mean batter) for the cut area,
+    the length each station stands for, and the profile limits: min/max grade, min/max depth and the
+    held heights (inlet, outlet, pins)."""
+    prof = {**PROFILE, **rec.get("profile", {})}
+    ch, e, n, _ = stations(rec["path"], max(float(prof["step"]), step))
+    g = base(e, n)
+    if np.isnan(g).all():
+        raise ValueError("The drain is off the survey")
+    ok = ~np.isnan(g)
+    g = np.where(ok, g, np.interp(ch, ch[ok], g[ok]))         # off the survey: the nearest height along it
+    sh = shape_at(rec["shapes"], ch)
+    fix = {}
+    if _num(prof["inlet_z"]) is not None:
+        fix[0] = float(prof["inlet_z"])
+    if _num(prof["outlet_z"]) is not None:
+        fix[len(ch) - 1] = float(prof["outlet_z"])
+    for c, z in prof.get("pins") or []:
+        fix[int(np.argmin(np.abs(ch - float(c))))] = float(z)
+    return {"id": rec.get("id"), "name": rec.get("name"), "path": rec["path"], "on": rec.get("on", "design"),
+            "ch": ch, "e": e, "n": n, "ground": g, "b": np.asarray(sh["base"], float),
+            "m": (np.asarray(sh["bl"], float) + np.asarray(sh["br"], float)) / 2,
+            "w": np.gradient(ch) if len(ch) > 1 else np.ones(1),
+            "min_grade": _num(prof["min_grade"]), "max_grade": _num(prof["max_grade"]),
+            "min_depth": _num(prof["min_depth"], 0.0), "max_depth": _num(prof.get("max_depth")), "fix": fix}
+
+
 def why_not(prof, ch, g, fix) -> str:
     """Plain reason a profile has no answer (the common ones)."""
     gmin, gmax = _num(prof["min_grade"]), _num(prof["max_grade"])
@@ -296,6 +326,9 @@ def why_not(prof, ch, g, fix) -> str:
     if gmin is not None and fix:
         return (f"No invert fits: with a {gmin} % min grade and {mind} m min depth the drain can't stay "
                 f"under the ground and meet the held heights. Try a lower min grade or smoothing.")
+    if _num(prof.get("max_depth")) is not None:
+        return (f"No invert fits: to keep a {gmin} % min grade the drain would have to go deeper than its "
+                f"{_num(prof['max_depth'])} m max depth. Allow it deeper, or drop the min grade.")
     return "No invert fits these limits. Loosen the smoothing or the grades."
 
 

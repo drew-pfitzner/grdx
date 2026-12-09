@@ -70,11 +70,12 @@ TRUST = 0.05            # m: how far knots may move from stage 1 in stage 2
 TWO_STAGE_MIN = 2000    # cells: below this one plain solve is quick enough
 
 
-def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None, trust=TRUST):
+def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None, trust=TRUST, xc=None):
     """One LP. Cells in `near` (or all, if near is None) get cut/fill variables X, Y. The rest are more than
     TRUST from grade and the knots can move at most TRUST, so their side (cut or fill) is fixed and their
     dirt is a straight line in the knot heights: it goes into the knot costs and the balance row, with
-    no variables at all. Returns (q, any knot pressed on the band)."""
+    no variables at all. xc = (cost, low, high) for every column (12b: drain floor columns have a price
+    and no height limits) in place of min_z/max_z. Returns (q, any knot pressed on the band)."""
     A, lo, hi = knot_rows
     nr, n = A.shape[0], len(z)
     near = np.ones(n, dtype=bool) if near is None else near
@@ -106,6 +107,8 @@ def _stage(knot_rows, B, z, w, near, band, zl, zh, mc, mf, ratio, imp, K, r=None
             rhi.append(np.full(k.sum(), inf) if sign > 0 else z[k] + lv[k])
     M = sparse.vstack(rows).tocsr()
     qlo, qhi = np.full(K, -inf if zl is None else zl), np.full(K, inf if zh is None else zh)
+    if xc is not None:
+        cq, qlo, qhi = cq + xc[0], xc[1].copy(), xc[2].copy()
     if band is not None:
         qlo, qhi = np.maximum(qlo, band[0]), np.minimum(qhi, band[1])
     clo = np.concatenate([qlo, np.zeros(2 * ns)])
@@ -246,6 +249,25 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
             lo, hi = np.concatenate([lo, rl]), np.concatenate([hi, rh])
             tags.extend([(tag, tag if tag != "drain_min" else None)] * R.shape[0])
     zl, zh = _num(s["min_z"]), _num(s["max_z"])
+    # 12b: the drain's floor is solved here too: a column per drain station (and one for its cut area),
+    # with its own grades, depths and outlet, and the field on the line held its min depth above it
+    xc, fl = None, None
+    if drain and s.get("_floor") and any(x.get("sink") for x in s.get("exits") or []):
+        from .drain import floor_lp
+        fl = floor_lp(g, s["_floor"], s["exits"], ks, B)
+        K0, N2 = B.shape[1], 2 * fl["N"]
+        B = sparse.hstack([B, sparse.csr_array((n, N2))]).tocsr()
+        A = sparse.hstack([A, sparse.csr_array((A.shape[0], N2))]).tocsr()
+        for R, rl, rh, tag in fl["rows"]:
+            A = sparse.vstack([A, R]).tocsr()
+            lo, hi = np.concatenate([lo, rl]), np.concatenate([hi, rh])
+            tags.extend([tag] * R.shape[0])
+        K = B.shape[1]
+        fl["K0"] = K0
+        s["exits"] = [{k: v for k, v in x.items() if k not in ("floor", "depth")} for x in s["exits"]]
+        xc = (np.r_[np.zeros(K0), fl["cost"] / (sp * sp)],
+              np.r_[np.full(K0, -np.inf if zl is None else zl), fl["lo"]],
+              np.r_[np.full(K0, np.inf if zh is None else zh), fl["hi"]])
     imp = -float(s["import_m3"] or 0) / (sp * sp)            # in cell units: Σ cut − ratio Σ fill = imp
     lim = (zl, zh, mc, mf, ratio, imp)
     ii, jj = np.nonzero(m)
@@ -254,7 +276,7 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
 
     def tried(rows, **kw):       # on "no answer", keep what was tried so whynot.py can stretch it
         try:
-            return _solve_q(rows, B, z, K, ii, jj, ks, sp, lim, always=always, **kw)
+            return _solve_q(rows, B, z, K, ii, jj, ks, sp, lim, always=always, xc=xc, **kw)
         except NoAnswer as e:
             n0 = len(tags)
             t = tags + [("exit", "exit")] * info["n_hold"] + [("floor", None)] * info["n_floor"]
@@ -279,7 +301,7 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
             if fix is not None:
                 rows = (sparse.vstack([A, fix[0]]).tocsr(), np.concatenate([lo, fix[1]]), np.concatenate([hi, fix[2]]))
                 try:
-                    q2, k = _solve_q(rows, B, z, K, ii, jj, ks, sp, lim, trust0=4 * TRUST, always=always)
+                    q2, k = _solve_q(rows, B, z, K, ii, jj, ks, sp, lim, trust0=4 * TRUST, always=always, xc=xc)
                     rounds += k
                     d2 = np.full(m.shape, np.nan)
                     d2[m] = B @ q2
@@ -310,6 +332,9 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
         rec["drain_min"] = _num(s.get("drain_min"))
         rec.update(extra)
         rec["drains"] = check(g, d, rec["exits"], ks)
+        if fl is not None:
+            from .drain import floor_report
+            rec["drain_floor"] = floor_report(fl, q)
         if winfo.get("inflow"):
             from .inflow import report as inflow_report
             rec["inflow"] = inflow_report(g, d, rec["exits"], ks, winfo["inflow"])
@@ -318,7 +343,7 @@ def solve_grid(g: Grid, ref, s: dict, bearing: float, auto: bool):
     return rec, g, d
 
 
-def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST, always=None):
+def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST, always=None, xc=None):
     """Knot heights q for these knot rows. Big sections: stage 1 on every `step`-th cell, then stage 2 on
     every cell with the knots held near stage 1 (see the module notes). coarse=True stops after stage 1
     (drain-to-exit routing rounds). Cells in `always` (with their own height, 12a) are in stage 1 too,
@@ -331,7 +356,7 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
         lat = (ii % step == 0) & (jj % step == 0)
         keep = lat | (always if always is not None else False)
         (q, _), rounds = _stage(knot_rows, B[keep], z[keep], np.where(lat[keep], step * step * 1.0, 1.0), None, None,
-                                zl, zh, sub(mc, keep), sub(mf, keep), ratio, imp, K), 1
+                                zl, zh, sub(mc, keep), sub(mf, keep), ratio, imp, K, xc=xc), 1
         if coarse:
             return q, rounds
         for k in range(3):                                   # stage 2: every cell, knots within ±trust of q
@@ -342,7 +367,7 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
                 q = None
                 break
             qn, at_edge = _stage(knot_rows, B, z, np.ones(n), near, (q - tr, q + tr),
-                                 zl, zh, mc, mf, ratio, imp, K, r=r, trust=tr)
+                                 zl, zh, mc, mf, ratio, imp, K, r=r, trust=tr, xc=xc)
             rounds += 1
             if qn is None:                                   # the band was too tight: solve it whole
                 q = None
@@ -355,6 +380,6 @@ def _solve_q(knot_rows, B, z, K, ii, jj, ks, sp, lim, coarse=False, trust0=TRUST
     else:
         q = None
     if q is None:
-        q, _ = _stage(knot_rows, B, z, np.ones(n), None, None, zl, zh, mc, mf, ratio, imp, K)
+        q, _ = _stage(knot_rows, B, z, np.ones(n), None, None, zl, zh, mc, mf, ratio, imp, K, xc=xc)
         rounds += 1
     return q, rounds

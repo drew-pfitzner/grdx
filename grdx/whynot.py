@@ -197,6 +197,11 @@ def _fix(ctx: dict, k: str, t: float, q, X, keep, dimp) -> dict | None:
         return {"key": "floor", "text": f"The drain is too shallow here: the field beside it would have to sit "
                 f"{max(t, 0.01):.2f} m lower than its min depth allows. Deepen the drain, or use other exits",
                 "set": {}}
+    if k in ("drain_grade", "drain_fix", "drain_depth"):   # 12b: the drain floor solved with the field
+        what = {"drain_grade": "its min/max grade", "drain_fix": "its held heights (outlet, inlet, pins)",
+                "drain_depth": "its min/max depth"}[k]
+        return {"key": k, "text": f"The drain's floor can't keep {what} by {max(t, 0.01):.2f} m. Change the drain's "
+                f"profile, or keep its floor as it is", "set": {"shape_drain": False} if k != "drain_depth" else {}}
     if k == "exit":
         A = ctx["rows"][0]
         n0 = ctx["n_base"]

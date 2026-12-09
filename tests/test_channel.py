@@ -186,3 +186,46 @@ def test_drain_line_exit_at_its_floor():
     g.z[g.mask] = channel.burn(r, xs, g.e[g.mask], g.n[g.mask], d[g.mask])     # the finished ground
     channel.carve(g, [(r, xs)])
     assert Water(g.z, g.mask, g.spacing).ponds()[1] == []
+
+
+def test_drain_floor_solved_with_the_field():
+    """12b: the same valley, with the drain floor solved in the LP: it keeps its min grade, min and max
+    depth and a held outlet, the field stays its min depth above it, it moves less dirt than the fixed
+    floor (12a), and saving it is one event that moves the drain's floor too."""
+    rng = np.random.default_rng(5)
+    e, n = 400000 + rng.uniform(0, 400, 6000), 6200000 + rng.uniform(0, 400, 6000)
+    sf = Surface(Points(e, n, 100 - 0.002 * (e - 400000) + 0.004 * np.abs(n - 6200203)))
+    r = channel.new([[400000, 6200203], [400400, 6200203]], "V")
+    r["id"] = "D1"
+    r["profile"] = {"max_depth": 0.8, "outlet_z": 98.6}
+    ch, z = channel.best_fit(r, sf.height)
+    r["invert"] = {"ch": ch.tolist(), "z": z.tolist()}
+    ex = channel.as_exits(r, SQ, 20.0)
+    st = {"method": "drain", "spacing": 5.0, "exits": ex}
+    fixed, _, _ = plane.solve(sf, SQ, st)
+    rec, g, d = plane.solve(sf, SQ, {**st, "_floor": channel.floor_spec(r, sf.height, 5.0)})
+    fl = rec["drain_floor"]
+    f, fch = np.array(fl["z"]), np.array(fl["ch"])
+    assert rec["drains"]["ok"] and abs(f[-1] - 98.6) < 1e-4
+    assert (-np.diff(f) / np.diff(fch) * 100 >= 0.05 - 1e-4).all()
+    assert 0.3 - 1e-3 <= fl["depth_min"] and fl["depth_max"] <= 0.8 + 1e-3
+    lc, _ = drain.line(g, ex, 20.0)
+    c, _ = channel.locate(r["path"], g.e.ravel()[lc], g.n.ravel()[lc])
+    assert (d.ravel()[lc] >= np.interp(c, fch, f) + 0.3 - 1e-3).all()
+    xs = channel.sections({**r, "invert": {"ch": fl["ch"], "z": fl["z"]}}, sf.height)
+    old = channel.report(r, channel.sections(r, sf.height))["cut_m3"]
+    both = lambda a, b: a["stats"]["cut_m3"] + a["stats"]["fill_m3"] + b
+    assert both(rec, fl["cut_m3"]) < both(fixed, old)
+    # one event: the design, and the drain's new floor with it
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        secs = Sections(Path(tmp))
+        did = secs.add_drain({k: v for k, v in r.items() if k != "id"})
+        sid = secs.add(SQ, "S")
+        rec["drain_floor"] = {**fl, "id": did, "stats": channel.report(r, xs)}
+        n0 = len(secs.log.events())
+        secs.set_design(sid, rec, g, d)
+        assert len(secs.log.events()) == n0 + 1
+        st = replay(secs.log.events())
+        assert st[did]["invert"]["z"] == fl["z"] and "_drain" not in st[sid]["design"]

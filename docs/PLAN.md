@@ -15,7 +15,7 @@ handover note (5 lines or fewer), stop.
 | `app.py` | `Api` for the UI. `_ground(on)` natural / sections over natural; `_finished()` the finished ground (sections + drains, cached per event); `_job_surface()` the export TIN |
 | `grdx/surface.py` | TIN `Surface`, `make_grid`, `survey_grid`, `tin_view` (map triangles) |
 | `grdx/design.py`, `lpgrid.py` | Plane / best-fit / Variable (LP, HiGHS) on a knot grid; `rebuild` a saved design |
-| `grdx/drain.py` | Drain to exit: flow tree, exits, `check`; a drawn drain as a line exit (`line`, `band_rows`) |
+| `grdx/drain.py` | Drain to exit: flow tree, exits, `check`; a drawn drain as a line exit (`line`, `band_rows`); its floor in the LP (`floor_lp`) |
 | `grdx/channel.py` | Drains: path, best-fit invert, cross sections, `burn` into a surface, `carve` into a water grid |
 | `grdx/workflow.py` | Locks, hinges (shared edge within 2 cm of a locked neighbour), features |
 | `grdx/pondfix.py` | Pond fix (natural or design) |
@@ -54,14 +54,14 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
       **Test on WPN:** two touching sections, the upper one done first. Ponding on Design shows no
       new ponds along the shared edge; compare against solving without it.
 
-- [ ] **12. Drains and surface together.** In Drain to exit, a drain line can be an exit along its
+- [x] **12. Drains and surface together.** In Drain to exit, a drain line can be an exit along its
       whole length, not just a point. One solve shapes the surface **and** the drain floor (min grade,
       max depth, its outlet), and trades drain depth against surface dirt. The result saves as one
       event: the section design + the drain. Split it if it's big:
       **Test on WPN:** a field with a natural low line: compare surface alone vs. drain + surface
       (m³, time); Ponding on Design is clear.
   - [x] **12a.** An existing drain as a line exit at its current floor.
-  - [ ] **12b.** The drain floor solved in the same LP (min grade, max depth, outlet); one event for both.
+  - [x] **12b.** The drain floor solved in the same LP (min grade, max depth, outlet); one event for both.
 
 ## Open
 
@@ -83,3 +83,8 @@ Files: grdx/inflow.py (new), app.py (`_ground` skip, `_arrivals`), grdx/workflow
 WPN copy: S1 + a drain on its low line: the old 6c answer said OK but left a 208 m³ pond on Design; now 687/528 m³ (surface alone 682/524) + 302 m³ drain, 0.6 s, no ponds. 50 ha test section + 919 m drain: alone 2,787/1,991 m³ in 5.4 s; with the drain 2,631/1,879 + 739 m³ drain in 6.2 s; no ponds either way.
 Gotcha: a bilinear square can't make a V, which is why the free cells are there. The 4-way band tree left a square that touched the drain only at a corner cut off. The drain's own report is on station centres, so its min depth can read 0.29 m. Old 6c designs are now checked on the line, so they may show stuck cells.
 Files: grdx/drain.py, grdx/lpgrid.py (free columns, `always` in stage 1, floor tags), grdx/channel.py (`as_exits` floor), grdx/whynot.py ("floor"), ui/app.html (exit text), tests/test_channel.py.
+
+**Step 12b (2026-12-10).** "Shape the drain floor too" (on by default with a drain as the exit): `channel.floor_spec` (stations, ground without the section, limits; new `max_depth`) → `drain.floor_lp`: floor + cut-area columns, rows for grade, outlet/inlet/pins, min/max depth (on Design: the section's own cells), area tangents (cost m³ like field dirt), line cells ≥ floor + min depth. `design.set` carries `_drain`; replay sets the drain's invert + stats (one event). UI: tick box, result line, Max depth box on the drain.
+WPN copy, 12a's setups (field cut/fill + drain cut): S1 alone 682/524; 12a 736/566 + 338 = 1,640 m³; 12b 313/241 + 454 = 1,008 m³, 0.8 s. Big 50 ha + 919 m drain: alone 2,787/1,991 (5.3 s); 12a 2,623/1,874 + 740 = 5,237; 12b 2,608/1,863 + 717 = 5,188, 7.7 s. Every cell drains, no ponds on Design. 12a with outside water had no answer on a fresh low-line drain; 12b does.
+Gotcha: the 20 m preview can't make the V (no free cells), so it can show "can't reach" (the panel says so); 12a there had no answer at all. The drain's timeline lane gets no dot (the event is the section's); restoring only the section leaves the drain floor. Another section using the same drain isn't flagged. Drain spoil isn't in the section balance. test_lp `lpx_matches_ezigrade` fails before and after (the survey .lpx has no grade vars; not this step).
+Files: grdx/channel.py, grdx/drain.py, grdx/lpgrid.py (`xc` column cost/bounds), grdx/sections.py, grdx/whynot.py, app.py, ui/app.html, tests/test_channel.py.

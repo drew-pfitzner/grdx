@@ -243,6 +243,7 @@
           <button id="bExAuto" title="Where the water already leaves the section (found on the natural surface)">Natural</button>
           <button id="bExPlace" title="Click the map to add an exit where you want the water to go">Place</button></div>
         <div class="row2"><span class="hint">or into</span><select id="exDrain" title="A drawn drain is the exit line: the section falls into it"><option value="">— no drain —</option></select></div>
+        <div class="row2" id="exFloorRow" style="display:none"><label class="hint" title="Solve the drain's floor with the field: its grades, min/max depth and outlet from the drain's profile. It trades drain depth against field dirt. Saving saves both. Off = keep the drain's floor as it is"><input type="checkbox" id="exFloor" checked> Shape the drain floor too</label></div>
         <div id="exList"></div>
         <div id="drainOk"></div>
         <div class="row2"><label class="hint" title="Water that runs in from outside (natural ground uphill and the other sections as they are now): the edge sits low enough to let it in, and it goes to an exit"><input type="checkbox" id="exIn" checked> Take water from outside</label></div>
@@ -281,6 +282,7 @@
       <div class="g3"><label title="Invert height at the inlet / outlet. Blank = free">Ends m</label><input type="number" step="0.01" data-p="inlet_z" placeholder="inlet free"><input type="number" step="0.01" data-p="outlet_z" placeholder="outlet free"></div>
       <div class="g3"><label title="Fall of the invert, inlet to outlet, %">Grade %</label><input type="number" step="0.01" data-p="min_grade" placeholder="min"><input type="number" step="0.01" data-p="max_grade" placeholder="max"></div>
       <div class="g3"><label title="Min depth below ground (m) · max change of grade, % per 100 m">Depth/smooth</label><input type="number" step="0.05" min="0" data-p="min_depth" placeholder="min depth"><input type="number" step="0.05" min="0" data-p="smooth" placeholder="smooth off"></div>
+      <div class="g3"><label title="Deepest the floor may go below ground, m. Blank = no limit">Max depth</label><input type="number" step="0.05" min="0" data-p="max_depth" placeholder="no limit"><span></span></div>
       <div class="row2"><button id="drFit" title="Cheapest invert within these limits (clears hand-dragged points)">Best fit</button><span class="hint" id="drPins"></span></div>
       <h4>Cross section</h4>
       <div id="drShapes"></div>
@@ -1701,7 +1703,7 @@ select = async function (id) { if (id && drSel) selectDrain(null); return _selec
 
 // The section's Drain design can fall into a drawn drain
 const _sfui = settingsFromUI;
-settingsFromUI = m => ({..._sfui(m), exit_drain: $('exDrain').value || null, inflow: $('exIn').checked});
+settingsFromUI = m => ({..._sfui(m), exit_drain: $('exDrain').value || null, inflow: $('exIn').checked, shape_drain: $('exFloor').checked});
 $('exDrain').onchange = () => { placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
 for (const id of ['bExAuto', 'bExPlace']) { const f = $(id).onclick; $(id).onclick = () => { $('exDrain').value = ''; f(); }; }
 const _renderExits = renderExits;
@@ -1709,10 +1711,14 @@ renderExits = function (d) {
   _renderExits(d);
   const dn = d && d.exit_drain;
   if (d) $('exDrain').value = dn && DRS.some(x => x.id === dn) ? dn : '';
+  $('exFloorRow').style.display = dn ? '' : 'none';
+  if (d) $('exFloor').checked = d.shape_drain !== false;
   if (dn) { EXITS = null; $('bExAuto').classList.remove('on');
-    const fl = d.exits.find(x => x.floor != null);       // 12a: the whole line is the exit, at its floor
+    const fl = d.exits.find(x => x.floor != null), df = d.drain_floor, st = df && df.stats;   // 12a: at its floor; 12b: floor solved too
     $('exList').innerHTML = `<div class="exRow"><b>↘</b><span class="hint">falls into ${esc(drOf(dn)?.name || dn)} along its length`
-      + (fl ? `, at its floor (field kept ${fl.depth} m above it)` : ' (best fit the drain first to hold its floor)') + `</span></div>`; }
+      + (df ? `; its floor is shaped with the field: cut ${(st ? st.cut_m3 : df.cut_m3).toLocaleString()} m³, `
+              + `${(st || df).depth_min.toFixed(2)}–${(st || df).depth_max.toFixed(2)} m deep, falls ${df.fall_m.toFixed(2)} m`
+        : fl ? `, at its floor (field kept ${fl.depth} m above it)` : ' (best fit the drain first to hold its floor)') + `</span></div>`; }
   // step 11: water from outside
   const inf = d && d.inflow, box = $('drainIn');
   if (d) $('exIn').checked = !(inf && inf.off);
@@ -1722,8 +1728,17 @@ renderExits = function (d) {
     : `Takes ${ha(inf.ha)} ha from outside` + (dn ? ', sends it into the drain'
       : inf.to.length === 1 ? `, sends it to exit ${inf.to[0].exit}` : ': ' + inf.to.map(t => `${ha(t.ha)} ha to exit ${t.exit}`).join(', '))
       + (inf.stuck_ha > 0 ? ` · ✗ ${ha(inf.stuck_ha)} ha can't reach an exit` : '');
+  // 12b: the 20 m preview can't make a V into a drawn drain; the full solve can
+  if (dn && d.spacing >= 20 && d.drains && !d.drains.ok && DZ && !DZ.saved && DZ.design === d)
+    $('drainOk').textContent += ' · 20 m preview only: the full grid solve makes the V into the drain';
 };
 $('exIn').onchange = () => loadDesign(settingsFromUI('drain'));
+$('exFloor').onchange = () => loadDesign(settingsFromUI('drain'), true);
+{ const _ld = loadDesign;                                  // 12b: saving moved the drain floor too
+  loadDesign = async function (settings = null, commit = false) {
+    const r = await _ld(settings, commit);
+    if (commit && DZ && DZ.design && DZ.design.drain_floor) await loadDrains();
+    return r; }; }
 
 // ---------- Profile (long section) + cross section ----------
 const pcv = $('pCv'), xcv = $('xCv');

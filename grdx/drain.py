@@ -122,6 +122,85 @@ def line(g: Grid, exits: list[dict], ks: float = 20.0):
     return cells, np.where(np.isfinite(least), least, np.nan)
 
 
+def floor_lp(g: Grid, fs: dict, exits: list[dict], ks: float, B) -> dict:
+    """The drain floor as LP columns (step 12b). fs = channel.floor_spec. Columns after the K0 in B: the
+    floor f at each of the N stations, then t, its cut area (m²). Rows (each over K0 + 2N columns):
+      floor grade:   min/max fall station to station, inlet to outlet; held heights (outlet, inlet, pins)
+      depth:         min ≤ ground − f ≤ max at each station, where ground is the section's own design on
+                     a station inside it (drain cut into Design), else the finished ground round it
+      cut area:      t ≥ tangents to A(d) = base·d + batter·d² (convex), so Σ length·t ≈ the drain's m³
+      the line:      every cell on the drain line sits ≥ the floor there + min depth
+    Returns {"N", "rows": [(R, lo, hi, (tag lo, tag hi))], "cost" (2N, m³ per column unit), "lo", "hi", fs}."""
+    from scipy.spatial import cKDTree
+    from .channel import locate
+    ch, gz, N = fs["ch"], fs["ground"], len(fs["ch"])
+    K0, nb = B.shape[1], B.shape[0]
+    W = K0 + 2 * N
+    flat = np.flatnonzero(g.mask.ravel())
+    pad = lambda M: sparse.hstack([M, sparse.csr_array((M.shape[0], W - M.shape[1]))]).tocsr()
+    col = lambda r, c, v, nr: sparse.csr_array((v, (r, c)), shape=(nr, W))
+    rows = []
+    mind, maxd = fs["min_depth"], fs["max_depth"]
+    # floor grade, inlet → outlet
+    if N > 1:
+        dch, i = np.diff(ch), np.arange(N - 1)
+        gmin, gmax = fs["min_grade"], fs["max_grade"]
+        R = col(np.r_[i, i], np.r_[K0 + i, K0 + i + 1], np.r_[np.ones(N - 1), -np.ones(N - 1)], N - 1)
+        rows.append((R, np.full(N - 1, -np.inf) if gmin is None else gmin / 100 * dch,
+                     np.full(N - 1, np.inf) if gmax is None else gmax / 100 * dch, ("drain_grade", "drain_grade")))
+    if fs["fix"]:
+        k = np.array(sorted(fs["fix"]))
+        v = np.array([fs["fix"][i] for i in k])
+        rows.append((col(np.arange(len(k)), K0 + k, np.ones(len(k)), len(k)), v, v, ("drain_fix", "drain_fix")))
+    # ground at each station: a design cell inside the section, or a number outside it
+    ii, jj = np.nonzero(g.mask)
+    dist, k = cKDTree(np.column_stack([g.e[ii, jj], g.n[ii, jj]])).query(np.column_stack([fs["e"], fs["n"]]))
+    inside = (dist <= 0.75 * g.spacing) if fs.get("on", "design") == "design" else np.zeros(N, dtype=bool)
+    G = sparse.csr_array((N, K0))
+    if inside.any():
+        sel = sparse.csr_array((np.ones(int(inside.sum())), (np.flatnonzero(inside), k[inside])), shape=(N, nb))
+        G = (sel @ B).tocsr()
+    gc = np.where(inside, 0.0, gz)                           # the constant part of the ground
+    st = np.arange(N)
+    D = (pad(G) - col(st, K0 + st, np.ones(N), N)).tocsr()   # D·x + gc = depth
+    rows.append((D, mind - gc, np.full(N, np.inf) if maxd is None else maxd - gc, ("drain_depth", "drain_depth")))
+    # cut area tangents: t − A'(dk)·depth ≥ A(dk) − A'(dk)·dk
+    top = maxd if maxd is not None else max(float(gz.max() - gz.min()) + mind + 2.0, 3.0)
+    T = col(st, K0 + N + st, np.ones(N), N)
+    for dk in np.linspace(0, top, 10):
+        a, da = fs["b"] * dk + fs["m"] * dk * dk, fs["b"] + 2 * fs["m"] * dk
+        rows.append(((T - sparse.diags_array(da) @ D).tocsr(), a - da * dk + da * gc, np.full(N, np.inf), (None, None)))
+    # the line: field ≥ floor (interpolated by chainage) + min depth
+    lc = line(g, exits, ks)[0]
+    if len(lc):
+        c, _ = locate(fs["path"], g.e.ravel()[lc], g.n.ravel()[lc])
+        i = np.clip(np.searchsorted(ch, c, side="right") - 1, 0, max(N - 2, 0))
+        t = np.clip((c - ch[i]) / np.maximum(ch[np.minimum(i + 1, N - 1)] - ch[i], 1e-9), 0, 1) if N > 1 else np.zeros(len(c))
+        r = np.arange(len(lc))
+        F = col(np.r_[r, r], np.r_[K0 + i, K0 + np.minimum(i + 1, N - 1)], np.r_[-(1 - t), -t], len(lc))
+        rows.append(((pad(B[np.searchsorted(flat, lc)]) + F).tocsr(), np.full(len(lc), mind),
+                     np.full(len(lc), np.inf), ("floor", None)))
+    cost = np.r_[np.zeros(N), fs["w"] * float(fs.get("cost", 1.0))]
+    lo = np.r_[np.full(N, -np.inf), np.zeros(N)]
+    hi = np.full(2 * N, np.inf)
+    return {"N": N, "rows": rows, "cost": cost, "lo": lo, "hi": hi, "fs": fs, "G": G, "gc": gc}
+
+
+def floor_report(fl: dict, q: np.ndarray) -> dict:
+    """What the solve made of the drain floor (12b): the floor at each station (to save on the drain),
+    and its depth and cut there, from the LP's own ground (the design inside the section)."""
+    fs, K0 = fl["fs"], fl["K0"]
+    f = q[K0:K0 + fl["N"]]
+    ground = fl["gc"] + fl["G"] @ q[:K0]
+    dep = ground - f
+    area = fs["b"] * np.maximum(dep, 0) + fs["m"] * np.maximum(dep, 0) ** 2
+    gr = -np.diff(f) / np.maximum(np.diff(fs["ch"]), 1e-9) * 100 if len(f) > 1 else np.zeros(1)
+    return {"id": fs["id"], "name": fs.get("name"), "ch": np.round(fs["ch"], 3).tolist(), "z": np.round(f, 4).tolist(),
+            "cut_m3": round(float((fs["w"] * area).sum())), "depth_min": round(float(dep.min()), 3),
+            "depth_max": round(float(dep.max()), 3), "grade_min": round(float(gr.min()), 4),
+            "fall_m": round(float(f[0] - f[-1]), 3)}
+
+
 def _sinkq(g: Grid, exits: list[dict], ks: float):
     return drain_squares(g, exits, ks) if any(x.get("sink") for x in exits) else None
 
