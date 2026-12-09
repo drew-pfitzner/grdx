@@ -19,6 +19,7 @@ from grdx import drain
 from grdx import channel
 from grdx import workflow
 from grdx import pondfix
+from grdx import report
 from grdx.surface import inside
 
 UI = Path(__file__).resolve().parent / "ui" / "app.html"
@@ -545,6 +546,70 @@ class Api:
             safe = "".join(c for c in rec["name"] if c.isalnum() or c in " -_").strip()
             p = channel.write_csv(xs, self.dir / "drains" / f"{did} {safe}.csv")
             return {"ok": True, "path": str(p), "rows": len(xs["ch"])}
+        except Exception as e:
+            return _err(e)
+
+    # ---------- Job report (step 7b) ----------
+    def report(self):
+        """The job table + totals, from the saved records (fast, for the live panel)."""
+        try:
+            if not self.secs:
+                raise RuntimeError("Open a project first")
+            return {"ok": True, **report.build(self.sections()["sections"], list(self.secs.drains().values()), self.dir.name)}
+        except Exception as e:
+            return _err(e)
+
+    def _report_map(self, max_cells=400_000):
+        """North-up grid over the whole job: design (sections + drains burned in), what was worked, flow."""
+        secs = list(self.secs.all().values())
+        drs = list(self.secs.drains().values())
+        pts = [p for s in secs for p in s["coords"]] + [p for d in drs for p in d["path"]]
+        if not pts:
+            return None
+        e, n = np.asarray(pts, float).T
+        pad = max(40.0, 0.06 * max(np.ptp(e), np.ptp(n)))
+        box = [[e.min() - pad, n.min() - pad], [e.max() + pad, n.min() - pad], [e.max() + pad, n.max() + pad], [e.min() - pad, n.max() + pad]]
+        sp = max(5.0, float(np.ceil(np.sqrt((np.ptp(e) + 2 * pad) * (np.ptp(n) + 2 * pad) / max_cells))))
+        from types import SimpleNamespace
+        E, N = np.meshgrid(np.arange(box[0][0], box[1][0], sp) + sp / 2, np.arange(box[0][1], box[2][1], sp) + sp / 2)
+        z = self.surf.height(E, N)                       # row 0 = south, column 0 = west
+        bad = np.isnan(z)
+        if bad.any():
+            z[bad] = self.surf.nearest(E[bad], N[bad])
+        g = SimpleNamespace(e=E, n=N, z=z, mask=np.ones(z.shape, bool), spacing=sp)
+        d = self._ground("design")(g.e.ravel(), g.n.ravel()).reshape(g.z.shape)
+        for dr in drs:
+            try:
+                rec, xs = self._drain_solve(dict(dr), False)
+                d = channel.burn(rec, xs, g.e.ravel(), g.n.ravel(), d.ravel()).reshape(g.z.shape)
+            except Exception:
+                pass
+        worked = np.abs(g.z - d) > 1e-4
+        for s in secs:
+            if s.get("design"):
+                worked |= inside(s["coords"], g.e, g.n)
+        w = Water(d, g.mask, sp)
+        fe, fn = g.e.ravel(), g.n.ravel()
+        flow = [(fe[a], fn[a], fe[b], fn[b], acc) for a, b, acc in w.lines(max(2e4, 0.002 * g.mask.size * sp * sp))]
+        return report.map_layers(g, d, worked, flow)
+
+    def report_save(self, kind="pdf", open_it=True):
+        """Write <project>/reports/<project> job <date>.pdf or .csv (same table)."""
+        try:
+            rep = self.report()
+            if not rep["ok"]:
+                return rep
+            stamp = rep["made"].replace(":", "")
+            path = self.dir / "reports" / f"{self.dir.name} job {stamp}.{kind}"
+            if kind == "csv":
+                report.write_csv(rep, path)
+            else:
+                secs = list(self.secs.all().values())
+                report.write_report_pdf(rep, self._report_map(), secs, list(self.secs.drains().values()), path)
+            if open_it and sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(["open", str(path)])
+            return {"ok": True, "path": str(path), "rows": len(rep["rows"])}
         except Exception as e:
             return _err(e)
 

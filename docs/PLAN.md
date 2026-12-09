@@ -214,7 +214,7 @@ are not published, so they are left out unless needed.
       name). Put the project in git as a **public** repo (Drew is happy with public): `.gitignore` the
       `.venv/`, `projects/` (farm survey data stays private), `history/` and caches; add a README and a
       licence. Check no farm data or paths to the OneDrive survey folder get committed.
-- [ ] **7b. Job report.** A table for each section and drain, whole-job totals with import/export,
+- [x] **7b. Job report.** A table for each section and drain, whole-job totals with import/export,
       a map page, and PDF + CSV output.
 - [ ] **8. Export.** `.ezigrade` writer (round-trip test: our file → EziGrade re-opens it identically),
       KML, CSV, GeoJSON, LandXML. **Drew test:** load an export onto the controller in the tractor.
@@ -297,3 +297,9 @@ Files: pondfix.py (new), sections.py (add_designed, _write_result), app.py (pond
 Survey path no longer in code: `project.SURVEY_DIR` reads `GRDX_SURVEY` or a one-line `survey_dir.txt` (git-ignored, set on this Mac). `.gitignore` keeps out `.venv`, `projects/`, `history/`, survey files, `docs/mockup/wpn.json`, caches.
 Gotcha: commits use the GitHub noreply email (repo-local git config), not his Gmail. Older notes above still say `landform/…` for files now in `grdx/`. 69 tests pass.
 Files: grdx/ (renamed), grdx/project.py, app.py, ui/app.html, docs/mockup/prep_mockup.py, CLAUDE.md, .gitignore, README.md, LICENSE. Next: 7b (job report).
+
+**Step 7b (2026-12-09).** `grdx/report.py`: one line per section + drain (ha, cut, fill, net, ratio, m³/ha, max cut/fill, slope range, borrow/import/export, settings in words), whole-job totals with bring in / take away (drain spoil on banks keeps to itself; spoil "Section" counts in the balance), CSV (UTF-8 BOM for Excel) and a hand-written PDF (no new library): table page(s) + map page (design with drains burned in, cut/fill + hill-shade, labels, flow on the finished design, legend, scale, N). Saved to `<project>/reports/` and opened. UI: Job report block, live, hover a line for its settings.
+WPN copy: table 2 ms; PDF 0.04 s for 3 fields + drain, 0.47 s for a 702 ha section. `tests/test_report.py` (2 new, 71 pass). Checked the PDF by rendering it (pdftoppm) and the panel by headless Chrome.
+Gotcha (fixed): step 7a's `let PF` clashed with the drain profile's `let PF` in the 2nd script, which killed that whole script (drains, lock/features, report) in the real app. Drain one renamed `PRF`. The older Paddock totals block still leaves drains out; the Job report counts them.
+Files: grdx/report.py (new), app.py (report, report_save, _report_map), ui/app.html, tests/test_report.py. Next: step 8, export.
+

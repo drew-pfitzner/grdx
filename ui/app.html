@@ -47,6 +47,13 @@
   #detail .kv span { color:var(--dim); }
   #water { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
   #water input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; width:48px; }
+  #report { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+  #repT { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:11px; table-layout:fixed; }
+  #repT th { color:var(--dim); font-weight:500; text-align:right; padding:2px 2px; }
+  #repT td { text-align:right; padding:3px 2px; border-top:1px solid var(--line); }
+  #repT th:first-child, #repT td:first-child { text-align:left; width:34%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #repT tr.tot td { font-weight:600; border-top:1px solid var(--dim); } #repT tr.dr td:first-child { color:#d9a066; }
+  #repT .c { color:#ff8a7a; } #repT .f { color:#7fb0ff; } #repT tr.st td:first-child::after { content:' ⚠'; color:#ffa94d; }
   #pondT { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:12px; }
   #pondT th { color:var(--dim); font-weight:500; text-align:right; padding:2px 4px; }
   #pondT td { text-align:right; padding:3px 4px; border-top:1px solid var(--line); }
@@ -258,6 +265,13 @@
       <div class="row2"><button id="drCsv" title="Chainage table as CSV (opens in Excel), saved in the project's drains/ folder">Chainage CSV</button>
         <button class="warn" id="drDel">Delete drain</button></div>
     </div>
+  </div>
+  <div id="report">
+    <div class="row2"><h3 style="flex:1">Job report</h3>
+      <button id="repPdf" title="Table, totals and the cut/fill map with flow lines, saved in the project's reports/ folder">PDF</button>
+      <button id="repCsv" title="The same table as CSV (opens in Excel)">CSV</button></div>
+    <table id="repT"></table>
+    <div class="hint" id="repHint"></div>
   </div>
   <div id="water">
     <h3>Water on natural</h3>
@@ -1609,14 +1623,14 @@ function fitCanvas(c) {
   if (c.width !== w * r || c.height !== h * r) { c.width = w * r; c.height = h * r; }
   const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h];
 }
-let PF = null;        // the profile's scales, for the mouse
+let PRF = null;        // the profile's scales, for the mouse
 function drawProfile() {
   const v = drView(); if (!v || !v.prof) return;
   const [g, w, h] = fitCanvas(pcv), P = v.prof, n = P.ch.length, L = P.ch[n - 1] || 1;
   const zs = [...P.ground, ...P.invert], zlo = Math.min(...zs) - 0.1, zhi = Math.max(...zs) + 0.1;
   const pad = {l: 46, r: 8, t: 6, b: 16};
   const X = c => pad.l + c / L * (w - pad.l - pad.r), Y = z => pad.t + (zhi - z) / (zhi - zlo) * (h - pad.t - pad.b);
-  PF = {X, Y, L, zlo, zhi, pad, w, h};
+  PRF = {X, Y, L, zlo, zhi, pad, w, h};
   g.font = '10px -apple-system'; g.fillStyle = '#8b96a0'; g.strokeStyle = '#2c343b'; g.lineWidth = 1;
   const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(s => (zhi - zlo) / s <= 5) || 10;
   g.textAlign = 'right';
@@ -1647,24 +1661,24 @@ function drawProfile() {
 function invertAt(ch) { const P = drView().prof, i = P.ch.findIndex(c => c >= ch);
   if (i <= 0) return P.invert[0]; const t = (ch - P.ch[i - 1]) / (P.ch[i] - P.ch[i - 1] || 1); return P.invert[i - 1] + t * (P.invert[i] - P.invert[i - 1]); }
 const pMouse = e => { const r = pcv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  return {ch: Math.max(0, Math.min(PF.L, (x - PF.pad.l) / (PF.w - PF.pad.l - PF.pad.r) * PF.L)),
-          z: PF.zhi - (y - PF.pad.t) / (PF.h - PF.pad.t - PF.pad.b) * (PF.zhi - PF.zlo), x, y}; };
+  return {ch: Math.max(0, Math.min(PRF.L, (x - PRF.pad.l) / (PRF.w - PRF.pad.l - PRF.pad.r) * PRF.L)),
+          z: PRF.zhi - (y - PRF.pad.t) / (PRF.h - PRF.pad.t - PRF.pad.b) * (PRF.zhi - PRF.zlo), x, y}; };
 pcv.addEventListener('mousedown', e => {
-  if (!PF || !drView()) return;
+  if (!PRF || !drView()) return;
   const m = pMouse(e), pr = drView().rec.profile, pins = [...(pr.pins || [])];
-  const near = pins.findIndex(([c, z]) => Math.hypot(PF.X(c) - m.x, PF.Y(z) - m.y) < 8);
+  const near = pins.findIndex(([c, z]) => Math.hypot(PRF.X(c) - m.x, PRF.Y(z) - m.y) < 8);
   if (e.altKey) { if (near >= 0) { pins.splice(near, 1); drChange({profile: {...profileFromUI(), pins}}, true); } return; }
-  if (near < 0 && Math.abs(PF.Y(invertAt(m.ch)) - m.y) > 10) return;
+  if (near < 0 && Math.abs(PRF.Y(invertAt(m.ch)) - m.y) > 10) return;
   drPdrag = {ch: near >= 0 ? pins[near][0] : m.ch, z: near >= 0 ? pins[near][1] : invertAt(m.ch), drop: near};
   drawProfile();
 });
 pcv.addEventListener('mousemove', e => {
-  if (!PF || !drView()) return;
+  if (!PRF || !drView()) return;
   const m = pMouse(e);
   if (drPdrag) { drPdrag.z = m.z; drawProfile(); return; }
   drHoverCh = m.ch; drawProfile(); draw(); loadCross();
   const pins = drView().rec.profile.pins || [];
-  pcv.style.cursor = pins.some(([c, z]) => Math.hypot(PF.X(c) - m.x, PF.Y(z) - m.y) < 8) || Math.abs(PF.Y(invertAt(m.ch)) - m.y) < 10 ? 'ns-resize' : '';
+  pcv.style.cursor = pins.some(([c, z]) => Math.hypot(PRF.X(c) - m.x, PRF.Y(z) - m.y) < 8) || Math.abs(PRF.Y(invertAt(m.ch)) - m.y) < 10 ? 'ns-resize' : '';
 });
 pcv.addEventListener('mouseleave', () => { if (!drPdrag) { drHoverCh = null; drawProfile(); draw(); } });
 addEventListener('mouseup', () => {
@@ -1850,6 +1864,31 @@ const _draw7 = draw;
 draw = function () { _draw7(); if (D) { drawLocks(); drawFeatures(); } };
 for (const id of ['lHinge', 'lFixed']) $(id).onchange = () =>
   loadDesign(settingsFromUI(isLP(DZ?.design.method) ? DZ.design.method : 'lp'), true);
+
+// ---------- Step 7b: job report (live table, PDF + CSV) ----------
+let repT = null;
+function loadReport() { clearTimeout(repT); repT = setTimeout(async () => {
+  const r = await pywebview.api.report();
+  const el = $('repT'), hint = $('repHint');
+  if (!r.ok || !r.rows.length) { el.innerHTML = ''; hint.textContent = r.ok ? 'Nothing to report yet.' : ''; $('report').style.display = r.ok ? 'flex' : 'none'; return; }
+  $('report').style.display = 'flex';
+  const n = v => v == null ? '–' : fx(v), t = r.totals;
+  el.innerHTML = '<tr><th>Name</th><th>ha</th><th>Cut m³</th><th>Fill m³</th><th>Ratio</th></tr>' +
+    r.rows.map(x => `<tr class="${x.kind === 'drain' ? 'dr' : ''} ${x.stale ? 'st' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +
+      `<td>${esc(x.name)}</td><td>${x.ha == null ? '–' : x.ha.toFixed(2)}</td><td class="c">${n(x.cut_m3)}</td><td class="f">${n(x.fill_m3)}</td>` +
+      `<td>${x.ratio == null ? '–' : x.ratio.toFixed(2)}</td></tr>`).join('') +
+    `<tr class="tot"><td>Whole job</td><td>${t.ha.toFixed(2)}</td><td class="c">${fx(t.cut_m3)}</td><td class="f">${fx(t.fill_m3)}</td><td>${t.ratio ? t.ratio.toFixed(2) : '–'}</td></tr>`;
+  hint.innerHTML = (t.bring_in_m3 ? `<span style="color:#7fb0ff">Bring in ${fx(t.bring_in_m3)} m³</span>` :
+    t.take_away_m3 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : 'Whole job in balance') +
+    ' (drains included).' + (t.stale.length ? ` ⚠ out of date: ${esc(t.stale.join(', '))}.` : '') + ' Hover a line for its settings.';
+}, 150); }
+for (const [id, kind] of [['repPdf', 'pdf'], ['repCsv', 'csv']])
+  $(id).onclick = async () => { flash(kind === 'pdf' ? 'Making the PDF…' : 'Saving CSV…');
+    const r = await pywebview.api.report_save(kind); flash(r.ok ? `Saved ${r.path.split('/').slice(-2).join('/')}` : r.msg); };
+const _setSecs7b = setSecs;
+setSecs = function (r) { const ok = _setSecs7b(r); if (ok) loadReport(); return ok; };
+const _renderDrains7b = renderDrains;
+renderDrains = function () { _renderDrains7b(); loadReport(); };
 </script>
 </body>
 </html>
