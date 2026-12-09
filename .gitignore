@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.numba_cache/
+build/
+dist/
+*.app
+
+# Farm data stays private
+projects/
+history/
+survey/
+survey_dir.txt
+docs/mockup/wpn.json
+*.path
+*.ezigrade
+*.cdsdat
+*.lpx
+*.npz
+
+.DS_Store

@@ -1,0 +1,7 @@
+numpy
+scipy
+olefile
+pywebview>=5.0
+pytest>=8.0
+numba
+highspy>=1.7

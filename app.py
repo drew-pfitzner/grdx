@@ -1,0 +1,584 @@
+"""GRDX — native Mac window (pywebview). Run: .venv/bin/python app.py"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import webview
+
+from grdx import project
+from grdx.readers import read_any, read_ezigrade
+from grdx.sections import Sections, area_m2
+from grdx.surface import Surface, make_grid, plane_fit, survey_grid
+from grdx.water import Water
+from grdx import design as plane
+from grdx.lpgrid import NoAnswer
+from grdx import whynot
+from grdx import drain
+from grdx import channel
+from grdx import workflow
+from grdx import pondfix
+from grdx.surface import inside
+
+UI = Path(__file__).resolve().parent / "ui" / "app.html"
+READABLE = (".path", ".ezigrade", ".cdsdat")
+
+
+def _err(e):
+    if isinstance(e, NoAnswer):                     # a plain answer, not a crash
+        return {"ok": False, "msg": str(e)}
+    return {"ok": False, "msg": f"{type(e).__name__}: {e}"}
+
+
+def _pack(pts):
+    """Send points as short flat lists, relative to the south-west corner (keeps JSON small)."""
+    e0, n0 = float(pts.e.min()), float(pts.n.min())
+    return {"ok": True, "summary": pts.summary(), "origin": [e0, n0],
+            "x": [round(v, 2) for v in (pts.e - e0).tolist()],
+            "y": [round(v, 2) for v in (pts.n - n0).tolist()],
+            "z": [round(v, 3) for v in pts.z.tolist()]}
+
+
+class Api:
+    """Sections live in the open project only. Every change goes through Sections → the event log."""
+    def __init__(self):
+        self.dir = None
+        self.surf = None
+        self.secs = None
+
+    def _open_project(self, name):
+        d = project.PROJECTS / name
+        if not (d / "survey/points.csv").exists():
+            project.create(name, project.SURVEY_DIR / "WPN Survey.path", root=project.PROJECTS)
+        pts = project.load_points(d)
+        self.dir, self.surf, self.secs = d, Surface(pts), Sections(d)
+        return pts
+
+    def sections(self):
+        """Current sections with area, main-slope bearing and natural fall."""
+        if not self.secs:
+            return {"ok": True, "project": None, "sections": [], "ezigrade": []}
+        out = []
+        allsec = self.secs.all()
+        fps = {k: workflow.fingerprint(v.get("design")) for k, v in allsec.items() if v.get("locked")}
+        for s in allsec.values():
+            f = plane_fit(self.surf, s["coords"])
+            hs = ((s.get("design") or {}).get("work") or {}).get("hinge", [])
+            # a hinge is out of date when the section it joined to was unlocked or changed since
+            s = {**s, "hinge_stale": any(fps.get(h["id"]) != h["fp"] for h in hs)}
+            out.append({**s, "ha": round(area_m2(s["coords"]) / 1e4, 2), **f})
+        ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
+        return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out),
+                "events": len(self.secs.log.events())}
+
+    def _do(self, fn, *a):
+        try:
+            if not self.secs:
+                raise RuntimeError("Open a project first")
+            r = fn(*a)
+            out = self.sections()
+            out["result"] = r
+            return out
+        except Exception as e:
+            return _err(e)
+
+    def add_section(self, coords, name=None):
+        return self._do(self.secs and self.secs.add, coords, name)
+
+    def edit_section(self, sid, coords):
+        return self._do(self.secs and self.secs.edit, sid, coords)
+
+    def rename_section(self, sid, name):
+        return self._do(self.secs and self.secs.rename, sid, name)
+
+    def delete_section(self, sid):
+        return self._do(self.secs and self.secs.delete, sid)
+
+    def import_fields(self, fname):
+        def run():
+            f = read_ezigrade(project.SURVEY_DIR / fname).fields
+            stem = Path(fname).stem
+            named = {(k if not k.startswith("field") else f"{stem} {int(k[5:]) + 1}"): v for k, v in f.items()}
+            return self.secs.import_fields(named, fname)
+        return self._do(run)
+
+    def grid(self, sid, spacing=5.0):
+        """Cell centres (relative to the map origin), natural heights and stats for one section."""
+        try:
+            s = self.secs.all()[sid]
+            g = make_grid(self.surf, s["coords"], spacing=float(spacing))
+            m = g.mask
+            return {"ok": True, "bearing": g.bearing, "spacing": g.spacing, "cells": g.cells,
+                    "edge": int(g.edge.sum()), "ha": round(g.area_m2 / 1e4, 2),
+                    "z_min": float(g.z[m].min()), "z_max": float(g.z[m].max()),
+                    "x": [round(v, 2) for v in (g.e[m] - self.surf.e0).tolist()],
+                    "y": [round(v, 2) for v in (g.n[m] - self.surf.n0).tolist()],
+                    "z": [round(v, 3) for v in g.z[m].tolist()],
+                    "flag": g.edge[m].astype(int).tolist()}
+        except Exception as e:
+            return _err(e)
+
+    def design(self, sid, settings=None, commit=False):
+        """Solve a plane design. commit=False is a live preview (nothing saved); commit=True logs it as
+        an event and writes results/<id>.npz. Sends cut/fill (+ = cut) for every cell in the section."""
+        try:
+            s = self.secs.all()[sid]
+            saved = s.get("design")
+            if not settings and saved and not saved.get("stale") and not commit:
+                rec, (g, d) = saved, plane.rebuild(self.surf, s["coords"], saved)   # as saved, reset areas kept
+            else:
+                if s.get("locked"):
+                    raise ValueError(f"{s['name']} is locked. Unlock it to change it.")
+                st = self._exit_drain(s, settings or saved or {})
+                rec, g, d = plane.solve(self.surf, s["coords"], st)
+                if st.get("exit_drain"):
+                    rec["exit_drain"] = st["exit_drain"]
+                w = st.get("_work")
+                if w and rec["method"] not in ("lp", "drain") and (w["hinge"] or w["features"]):
+                    rec["notes"] = ["Locked neighbours and features only shape Variable and Drain designs. "
+                                    "A plane can't bend to fit them."]
+            if commit:
+                self.secs.set_design(sid, rec, g, d)
+            return self._cf(rec, g, d, commit)
+        except Exception as e:
+            return _err(e)
+
+    def _exit_drain(self, s, settings):
+        """A drawn drain as the exit line (6c): its points become the section's exits.
+        Also hands the solver the locked neighbours to hinge on and the features (step 7) as `_work`."""
+        st = {k: v for k, v in dict(settings).items() if k != "_work"}
+        st["_work"] = self._work(s)
+        if st.get("method") == "drain" and st.get("exit_drain"):
+            dr = self.secs.drains().get(st["exit_drain"])
+            if not dr:
+                raise ValueError(f"No drain {st['exit_drain']}")
+            st["exits"] = channel.as_exits(dr, s["coords"], float(st.get("knot") or 20))
+        return st
+
+    def _work(self, s):
+        """Locked neighbours near this section (with a sampler of their design) and every feature."""
+        e, n = np.asarray(s["coords"], float).T
+        box = (e.min() - 20, e.max() + 20, n.min() - 20, n.max() + 20)
+        hinge = []
+        cache = self.__dict__.setdefault("_samplers", {})
+        for o in self.secs.all().values():
+            rec = o.get("design")
+            if o["id"] == s["id"] or not o.get("locked") or not rec or rec.get("stale"):
+                continue
+            oe, on = np.asarray(o["coords"], float).T
+            if oe.max() < box[0] or oe.min() > box[1] or on.max() < box[2] or on.min() > box[3]:
+                continue
+            fp = workflow.fingerprint(rec)
+            if (o["id"], fp) not in cache:
+                cache[(o["id"], fp)] = channel.grid_sampler(*plane.rebuild(self.surf, o["coords"], rec))
+            hinge.append({"id": o["id"], "name": o["name"], "fp": fp, "coords": o["coords"], "sampler": cache[(o["id"], fp)]})
+        return {"hinge": hinge, "features": list(self.secs.features().values())}
+
+    # ---------- Section workflow (step 7) ----------
+    def lock(self, sid, locked=True):
+        return self._do(self.secs and self.secs.lock, sid, bool(locked))
+
+    def features(self):
+        try:
+            rel = lambda c: [[round(a - self.surf.e0, 2), round(b - self.surf.n0, 2)] for a, b in c]
+            return {"ok": True, "features": [{**f, "xy": rel(f["coords"])} for f in self.secs.features().values()]}
+        except Exception as e:
+            return _err(e)
+
+    def add_feature(self, rec):
+        try:
+            fid = self.secs.add_feature(rec)
+            return {**self.features(), "result": fid}
+        except Exception as e:
+            return _err(e)
+
+    def set_feature(self, fid, data):
+        try:
+            self.secs.set_feature(fid, data)
+            return self.features()
+        except Exception as e:
+            return _err(e)
+
+    def delete_feature(self, fid):
+        try:
+            self.secs.delete_feature(fid)
+            return self.features()
+        except Exception as e:
+            return _err(e)
+
+    def whynot(self, sid, settings):
+        """No design fits these settings: what to change (step 6b). Each fix carries the settings to apply.
+        Nothing is logged; applying a fix is a normal design commit."""
+        try:
+            s = self.secs.all()[sid]
+            r = whynot.explain(self.surf, s["coords"], self._exit_drain(s, settings))
+            for f in r.get("fixes", []):
+                st = f.pop("strip", None)
+                if st:
+                    f["strip"] = {"xy": [[round(e - self.surf.e0, 2), round(n - self.surf.n0, 2)] for e, n in st["en"]],
+                                  "size": st["size"], "bearing": st["bearing"]}
+                if "exits" in f["set"]:
+                    f["exits_xy"] = [[round(x["e"] - self.surf.e0, 2), round(x["n"] - self.surf.n0, 2)] for x in f["set"]["exits"]]
+            return {"ok": True, **r}
+        except Exception as e:
+            return _err(e)
+
+    def _cf(self, rec, g, d, commit=False):
+        """Cut/fill (+ = cut) for every cell, packed for the map."""
+        m = g.mask
+        idx = np.flatnonzero(m.ravel())
+        # every design: does it pond? A drain design also says which cells can't reach an exit (step 6)
+        if rec["method"] == "drain":
+            chk = drain.check(g, d, rec["exits"], float(rec.get("knot") or 20), cells=True)
+            chk["exits_xy"] = [] if rec.get("exit_drain") else \
+                [[round(x["e"] - self.surf.e0, 2), round(x["n"] - self.surf.n0, 2)] for x in rec["exits"]]
+        else:
+            ponds = Water(d, m, g.spacing).ponds()[1]
+            chk = {"ponds": len(ponds), "pond_m3": round(sum(p["volume_m3"] for p in ponds), 1)}
+        return {"ok": True, "design": rec, "committed": bool(commit), "check": chk,
+                "origin": [round(float(g.e[0, 0] - self.surf.e0), 3), round(float(g.n[0, 0] - self.surf.n0), 3)],
+                "nu": g.nu, "nv": g.nv, "spacing": g.spacing, "bearing": g.bearing, "idx": idx.tolist(),
+                "x": [round(v, 2) for v in (g.e[m] - self.surf.e0).tolist()],
+                "y": [round(v, 2) for v in (g.n[m] - self.surf.n0).tolist()],
+                "nat": [round(v, 3) for v in g.z[m].tolist()],
+                "dz": [round(v, 3) for v in (g.z - d)[m].tolist()],
+                "events": len(self.secs.log.events())}
+
+    # ---------- Timeline (step 4b). Every call adds an event; nothing is overwritten. ----------
+    def timeline(self):
+        try:
+            return {"ok": True, **self.secs.timeline()}
+        except Exception as e:
+            return _err(e)
+
+    def ghost(self, seq, sid=None):
+        """The job as it was after event `seq`: outlines + design stats, and the cut/fill grid of `sid`."""
+        try:
+            st = self.secs.state_at(seq)
+            out = {"ok": True, "seq": int(seq), "sections": [
+                {"id": k, "name": v["name"], "coords": v["coords"], "ha": round(area_m2(v["coords"]) / 1e4, 2),
+                 "design": v.get("design")} for k, v in st.items()]}
+            v = st.get(sid) if sid else None
+            if v and v.get("design"):
+                g, d = plane.rebuild(self.surf, v["coords"], v["design"])
+                out["cf"] = self._cf(v["design"], g, d)
+            return out
+        except Exception as e:
+            return _err(e)
+
+    def restore_section(self, sid, seq):
+        return self._do(self.secs and self.secs.restore_section, sid, seq)
+
+    def restore_job(self, seq):
+        return self._do(self.secs and self.secs.restore_job, seq)
+
+    def undo(self):
+        return self._do(self.secs and self.secs.undo)
+
+    def redo(self):
+        return self._do(self.secs and self.secs.redo)
+
+    def bookmark(self, seq, name):
+        return self._do(self.secs and self.secs.bookmark, seq, name)
+
+    def reset_natural(self, sid, area=None):
+        """area=None: whole section. Else {"poly": [[E,N],…]} or {"line": [[E,N],…], "r": m}."""
+        def run():
+            s = self.secs.all()[sid]
+            if not area:
+                self.secs.reset_design(sid, None, f"Reset {s['name']} to natural")
+                (self.dir / "results" / f"{sid}.npz").unlink(missing_ok=True)
+                return None
+            if not s.get("design"):
+                raise ValueError("No design here yet: it's already natural")
+            rec, g, d = plane.with_reset(self.surf, s["coords"], s["design"], area)
+            how = "brushed" if "line" in area else "drawn"
+            self.secs.reset_design(sid, rec, f"Reset a {how} area of {s['name']} to natural · cut "
+                                   f"{rec['stats']['cut_m3']:,} / fill {rec['stats']['fill_m3']:,} m³")
+            return rec["stats"]
+        return self._do(run)
+
+    def water(self, scope="survey", spacing=5.0, min_depth=0.02, min_catch_ha=0.5):
+        """Flow lines and ponds on natural, for the whole survey or one section (scope = section id)."""
+        try:
+            sp = float(spacing)
+            if scope == "survey":
+                g = survey_grid(self.surf, sp)
+            else:
+                g = make_grid(self.surf, self.secs.all()[scope]["coords"], spacing=sp)
+            w = Water(g.z, g.mask, sp, min_depth=float(min_depth))
+            lab, ponds = w.ponds()
+            segs = w.lines(float(min_catch_ha) * 1e4)
+            xy = lambda ij: [round(float(g.e[ij] - self.surf.e0), 2), round(float(g.n[ij] - self.surf.n0), 2)]
+            for p in ponds:
+                p["spill_xy"], p["deepest_xy"] = xy(p.pop("spill")), xy(p.pop("deepest"))
+                for k in ("area_m2", "volume_m3"):
+                    p[k] = round(p[k])
+                p["max_depth"], p["level"] = round(p["max_depth"], 3), round(p["level"], 3)
+            wet = np.flatnonzero(lab.ravel() > 0)
+            return {"ok": True, "scope": scope, "origin": xy((0, 0)), "bearing": g.bearing, "spacing": sp,
+                    "nu": g.nu, "nv": g.nv, "cells": int(g.mask.sum()), "ha": round(g.mask.sum() * sp * sp / 1e4, 1),
+                    "wet": wet.tolist(), "depth": [round(float(v), 3) for v in w.depth.ravel()[wet]],
+                    "pid": lab.ravel()[wet].tolist(), "ponds": ponds,
+                    "from": [s[0] for s in segs], "to": [s[1] for s in segs], "acc": [round(s[2]) for s in segs]}
+        except Exception as e:
+            return _err(e)
+
+    # ---------- Pond fix (step 7a). The preview is kept here; accept is one event. ----------
+    def _rel(self, ring):
+        return [[round(e - self.surf.e0, 2), round(n - self.surf.n0, 2)] for e, n in ring]
+
+    def pond_fix(self, pond, to, way="suggest", mode="variable", limits=None):
+        """pond, to = [E, N] (MGA). Suggest (drain cut first) or fit to my limits. Nothing is saved."""
+        try:
+            if not self.secs:
+                raise RuntimeError("Open a project first")
+            to = [float(v) for v in to]
+            lim = {**pondfix.LIMITS, **(limits or {})}
+            r = float(lim.get("grow_max") or 200) + 300
+            box = [[to[0] - r, to[1] - r], [to[0] + r, to[1] - r], [to[0] + r, to[1] + r], [to[0] - r, to[1] + r]]
+            # the exit is on a drawn drain: the drain cut may end below ground there
+            into = False
+            for d in self.secs.drains().values():
+                _, de, dn, _ = channel.stations(d["path"], 2.0)
+                into |= bool(np.hypot(de - to[0], dn - to[1]).min() < 5)
+            res = pondfix.fix(self.surf, pond, to, way, mode, limits or {}, base=self._ground("natural"),
+                              work=self._work({"id": None, "coords": box}), into_drain=into)
+            self._pond = res
+            return {"ok": True, **self._pond_view(res)}
+        except Exception as e:
+            return _err(e)
+
+    def _pond_view(self, res):
+        v = {k: res[k] for k in ("pond", "way", "mode", "limits", "fits", "how", "seconds") if k in res}
+        v["drain_try"] = res.get("drain_try", "")
+        v["path_xy"] = self._rel(res["path"])
+        v["pond_xy"] = self._rel([[res["pond"]["e"], res["pond"]["n"]]])[0]
+        if res["how"] == "drain":
+            dr = res["drain"]
+            v["drain"] = {"report": dr["report"], **{k: self._rel(x) if k == "cut" else [self._rel(b) for b in x]
+                                                       for k, x in channel.outline(dr["rec"], dr["xs"]).items()}}
+        else:
+            sec = res["section"]
+            v["section"] = {"xy": self._rel(sec["coords"]), "stats": sec.get("stats"), "tried": sec["tried"],
+                            "settings": sec["settings"]}
+            if res.get("whynot"):
+                v["whynot"] = self._fixes(res["whynot"])
+        return v
+
+    def _fixes(self, w):
+        """Why-not fixes a pond fix can use: limits only (a moved exit = click a new exit)."""
+        out = [{"text": f["text"], "set": f["set"]} for f in w.get("fixes", []) if "exits" not in f["set"]]
+        return {"msg": w.get("msg", ""), "fixes": out}
+
+    def pond_accept(self, name=None):
+        """Save the previewed pond fix as one event: a drain, or a section with its design (solved at 5 m)."""
+        try:
+            res = getattr(self, "_pond", None)
+            if not res or not res.get("fits"):
+                raise ValueError("Nothing to accept. Run a pond fix first.")
+            pid = res["pond"]["id"]
+            if res["how"] == "drain":
+                rec = res["drain"]["rec"]
+                rec["name"] = name or f"Pond drain {len(self.secs.drains()) + 1}"
+                rec["stats"] = res["drain"]["report"]
+                did = self.secs.add_drain(rec)
+                self._pond = None
+                return {**self.sections(), "result": {"drain": did}}
+            box = res["section"]["coords"]
+            full = pondfix.solve_full(self.surf, res, work=self._work({"id": None, "coords": box}))
+            if not full["fits"]:
+                return {"ok": True, "fits": False, "tried": full["tried"], "xy": self._rel(full["coords"]),
+                        "whynot": self._fixes(full.get("whynot") or {})}
+            rec, st = full["rec"], full["rec"]["stats"]
+            nm = name or f"Pond fix {len([s for s in self.secs.all().values() if s.get('source') == 'pond fix']) + 1}"
+            more = full["ring_m"] - res["section"]["ring_m"]
+            label = (f"Pond fix: {nm}, {st['ha']:.2f} ha, {res['mode']} · cut {st['cut_m3']:,} / fill {st['fill_m3']:,} m³"
+                     + (f" (5 m solve needed {more:.0f} m more)" if more > 0 else ""))
+            sid = self.secs.add_designed(full["coords"], nm, rec, full["grid"], full["design"], label)
+            self._pond = None
+            return {**self.sections(), "result": {"section": sid, "more_m": more}}
+        except Exception as e:
+            return _err(e)
+
+    def pond_discard(self):
+        self._pond = None
+        return {"ok": True}
+
+    # ---------- Drains (step 6c). Every saved change is an event; previews save nothing. ----------
+    def _ground(self, on="design"):
+        """Heights anywhere: natural, with each section's design over it when on = design."""
+        def nat(e, n):
+            z = self.surf.height(e, n)
+            bad = np.isnan(z)
+            if bad.any():
+                z[bad] = self.surf.nearest(np.asarray(e)[bad], np.asarray(n)[bad])
+            return z
+        if on != "design":
+            return nat
+        layers = []
+        for s in self.secs.all().values():
+            rec = s.get("design")
+            if rec and not rec.get("stale"):
+                try:
+                    g, d = plane.rebuild(self.surf, s["coords"], rec)
+                    layers.append((s["coords"], channel.grid_sampler(g, d)))
+                except Exception:
+                    pass
+
+        def f(e, n):
+            e, n = np.asarray(e, float), np.asarray(n, float)
+            z = nat(e, n)
+            for poly, smp in layers:
+                k = inside(poly, e, n)
+                if k.any():
+                    z[k] = smp(e[k], n[k])
+            return z
+        return f
+
+    def _drain_view(self, rec, xs, ratio=1.4):
+        e0, n0 = self.surf.e0, self.surf.n0
+        rel = lambda ring: [[round(a - e0, 2), round(b - n0, 2)] for a, b in ring]
+        ol = channel.outline(rec, xs)
+        step = max(1, len(xs["ch"]) // 600)
+        touch = []
+        for s in self.secs.all().values():
+            k = inside(s["coords"], xs["e"], xs["n"])
+            if k.any():
+                touch.append(s["id"])
+        return {"id": rec.get("id"), "name": rec["name"], "rec": {k: v for k, v in rec.items() if k != "invert"},
+                "path_xy": rel(rec["path"]), "cut_xy": rel(ol["cut"]), "banks_xy": [rel(b) for b in ol["banks"]],
+                "report": channel.report(rec, xs, ratio), "sections": touch,
+                "stale": bool((rec.get("invert") or {}).get("stale")),
+                "prof": {"ch": xs["ch"][::step].round(2).tolist(), "ground": xs["ground"][::step].round(3).tolist(),
+                         "invert": xs["invert"][::step].round(3).tolist(),
+                         "lt": xs["lt"][::step].round(2).tolist(), "rt": xs["rt"][::step].round(2).tolist()}}
+
+    def _drain_solve(self, rec, refit):
+        base = self._ground(rec.get("on", "design"))
+        if refit or not (rec.get("invert") or {}).get("ch"):
+            ch, z = channel.best_fit(rec, base)
+            rec["invert"] = {"ch": ch.round(3).tolist(), "z": z.round(4).tolist()}
+        return rec, channel.sections(rec, base)
+
+    def drains(self):
+        """Every drain with its report and map outline (from the saved invert)."""
+        try:
+            out = []
+            for d in self.secs.drains().values():
+                try:
+                    rec, xs = self._drain_solve(dict(d), False)
+                    out.append(self._drain_view(rec, xs))
+                except Exception as e:
+                    out.append({"id": d["id"], "name": d["name"], "path_xy": [[round(a - self.surf.e0, 2), round(b - self.surf.n0, 2)] for a, b in d["path"]],
+                                "error": str(e), "rec": {k: v for k, v in d.items() if k != "invert"}})
+            return {"ok": True, "drains": out, "events": len(self.secs.log.events())}
+        except Exception as e:
+            return _err(e)
+
+    def add_drain(self, path, name=None):
+        try:
+            n = len(self.secs.drains()) + 1
+            rec = channel.new(path, name or f"Drain {n}")
+            rec, xs = self._drain_solve(rec, True)
+            rec["stats"] = channel.report(rec, xs)
+            did = self.secs.add_drain(rec)
+            return {**self.drains(), "result": did}
+        except Exception as e:
+            return _err(e)
+
+    def drain(self, did, changes=None, commit=False, refit=None):
+        """Preview (commit=False) or save a change to a drain. changes = any of path, profile, shapes, on,
+        spoil, name. refit None = best fit again when the path, profile or shape changed."""
+        try:
+            changes = dict(changes or {})
+            if "path" in changes:
+                changes["path"] = channel.clean_path(changes["path"])
+            rec = {**self.secs.drains()[did], **changes}
+            if refit is None:
+                refit = bool({"path", "profile", "shapes", "on"} & set(changes)) or (rec.get("invert") or {}).get("stale", False)
+            rec, xs = self._drain_solve(rec, refit)
+            rep = channel.report(rec, xs)
+            if commit:
+                data = {**changes, "stats": rep}
+                if refit:
+                    data["invert"] = rec["invert"]
+                what = ", ".join(sorted(k for k in changes if k != "name")) or "settings"
+                label = (f"Renamed drain → {changes['name']}" if set(changes) == {"name"} else
+                         f"Drain {rec['name']}: {what} · cut {rep['cut_m3']:,} / fill {rep['fill_m3']:,} m³")
+                self.secs.set_drain(did, data, label)
+            return {"ok": True, "committed": bool(commit), "view": self._drain_view({**rec, "id": did}, xs),
+                    "events": len(self.secs.log.events())}
+        except Exception as e:
+            return _err(e)
+
+    def drain_cross(self, did, ch, changes=None):
+        """One cross section at chainage ch: offsets, ground and design (trimmed to where it changes)."""
+        try:
+            rec = {**self.secs.drains()[did], **(changes or {})}
+            rec, xs = self._drain_solve(rec, bool(changes and {"path", "profile", "shapes", "on"} & set(changes)))
+            i = int(np.argmin(np.abs(xs["ch"] - float(ch))))
+            o, G, D = xs["o"], xs["G"][i], xs["D"][i]
+            ch_ = np.flatnonzero(np.abs(G - D) > 1e-4)
+            a, b = (ch_[0], ch_[-1]) if len(ch_) else (len(o) // 2 - 8, len(o) // 2 + 8)
+            pad = 12
+            a, b = max(a - pad, 0), min(b + pad, len(o) - 1)
+            return {"ok": True, "ch": round(float(xs["ch"][i]), 2), "o": o[a:b + 1].round(2).tolist(),
+                    "ground": G[a:b + 1].round(3).tolist(), "design": D[a:b + 1].round(3).tolist(),
+                    "invert": round(float(xs["invert"][i]), 3), "cut_m2": round(float(xs["cut_a"][i]), 2),
+                    "fill_m2": round(float(xs["fill_a"][i]), 2)}
+        except Exception as e:
+            return _err(e)
+
+    def delete_drain(self, did):
+        try:
+            self.secs.delete_drain(did)
+            return self.drains()
+        except Exception as e:
+            return _err(e)
+
+    def drain_csv(self, did):
+        """Chainage table to <project>/drains/<id> <name>.csv (opens in Excel)."""
+        try:
+            rec, xs = self._drain_solve(dict(self.secs.drains()[did]), False)
+            safe = "".join(c for c in rec["name"] if c.isalnum() or c in " -_").strip()
+            p = channel.write_csv(xs, self.dir / "drains" / f"{did} {safe}.csv")
+            return {"ok": True, "path": str(p), "rows": len(xs["ch"])}
+        except Exception as e:
+            return _err(e)
+
+    def sources(self):
+        """The default project first, then every readable file in the survey folder."""
+        out = [{"id": "project:WPN", "label": "WPN project (from .path)"}]
+        if project.SURVEY_DIR.exists():
+            for f in sorted(project.SURVEY_DIR.iterdir()):
+                if f.suffix.lower() in READABLE and f.stat().st_size > 0:
+                    out.append({"id": f"file:{f.name}", "label": f.name})
+        return out
+
+    def load(self, sid):
+        try:
+            kind, _, name = sid.partition(":")
+            if kind == "project":
+                return _pack(self._open_project(name))
+            self.dir = self.surf = self.secs = None
+            return _pack(read_any(project.SURVEY_DIR / name))
+        except Exception as e:
+            return _err(e)
+
+
+def main():
+    if sys.argv[1:] == ["selftest"]:
+        api = Api()
+        for s in api.sources():
+            r = api.load(s["id"])
+            print(s["label"], r["summary"]["count"] if r["ok"] else r["msg"])
+        return
+    window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,
+                                   min_size=(1000, 650), background_color="#14181c")
+    webview.start(debug="--debug" in sys.argv)
+
+
+if __name__ == "__main__":
+    main()

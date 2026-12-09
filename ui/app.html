@@ -1,0 +1,1855 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRDX</title>
+<style>
+  :root { --bg:#14181c; --panel:#1c2227; --line:#2c343b; --text:#e6e9ec; --dim:#8b96a0; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+              font:13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; overflow:hidden; }
+  #map { position:absolute; inset:0; cursor:grab; }
+  #map.drag { cursor:grabbing; }
+  .card { position:absolute; background:color-mix(in srgb, var(--panel) 92%, transparent);
+          border:1px solid var(--line); border-radius:10px; padding:10px 12px; backdrop-filter:blur(6px); }
+  #top { top:12px; left:12px; display:flex; gap:10px; align-items:center; }
+  #top b { font-size:15px; letter-spacing:.2px; }
+  select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; }
+  #stats { bottom:150px; left:12px; display:flex; gap:18px; }
+  #stats div span { display:block; color:var(--dim); font-size:11px; }
+  #stats div { font-variant-numeric:tabular-nums; }
+  #legend { bottom:150px; right:300px; width:230px; }
+  #ramp { height:10px; border-radius:5px; margin:6px 0 4px; }
+  #legend .row { display:flex; justify-content:space-between; color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; }
+  #hover { top:64px; left:12px; min-width:190px; font-variant-numeric:tabular-nums; display:none; }
+  #hover span { color:var(--dim); display:inline-block; width:52px; }
+  #msg { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); pointer-events:none; }
+  .hint { color:var(--dim); font-size:11px; }
+  #panel { top:12px; right:12px; bottom:12px; width:276px; display:none; flex-direction:column; gap:10px; overflow:auto; }
+  #panel h3 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); font-weight:600; }
+  button { background:#262e35; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 9px;
+           font:inherit; cursor:pointer; }
+  button:hover { background:#2f3941; }
+  button.on { background:#f0c050; color:#111; border-color:#f0c050; }
+  button.warn:hover { background:#5a2a22; }
+  .row2 { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  #secs { display:flex; flex-direction:column; gap:4px; }
+  .sec { padding:7px 9px; border:1px solid var(--line); border-radius:8px; cursor:pointer; font-variant-numeric:tabular-nums; }
+  .sec:hover { background:#232a30; }
+  .sec.sel { border-color:#f0c050; background:#2a2a22; }
+  .sec b { display:block; }
+  .sec span { color:var(--dim); font-size:11px; }
+  #detail { border-top:1px solid var(--line); padding-top:10px; display:none; flex-direction:column; gap:8px; }
+  #detail input[type=text], #detail input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line);
+           border-radius:6px; padding:4px 6px; font:inherit; width:100%; }
+  #detail .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; }
+  #detail .kv span { color:var(--dim); }
+  #water { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
+  #water input[type=number] { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; width:48px; }
+  #pondT { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:12px; }
+  #pondT th { color:var(--dim); font-weight:500; text-align:right; padding:2px 4px; }
+  #pondT td { text-align:right; padding:3px 4px; border-top:1px solid var(--line); }
+  #pondT th:first-child, #pondT td:first-child { text-align:left; }
+  #pondT tr.p { cursor:pointer; } #pondT tr.p:hover td { background:#232a30; } #pondT tr.on td { background:#1d3346; }
+  #design { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
+  #design .seg { display:flex; } #design .seg button { flex:1; border-radius:0; } 
+  #design .seg button:first-child { border-radius:6px 0 0 6px; } #design .seg button:last-child { border-radius:0 6px 6px 0; }
+  .ctl { display:grid; grid-template-columns:64px 1fr 62px; gap:6px; align-items:center; }
+  .ctl label { color:var(--dim); font-size:12px; }
+  .ctl input[type=range] { width:100%; accent-color:#f0c050; }
+  .ctl input[type=number] { width:62px !important; text-align:right; }
+  .ctl input:disabled { opacity:.55; }
+  #dState { font-size:11px; color:var(--dim); } #dState.stale { color:#f0c050; }
+  #lpBox { display:none; flex-direction:column; gap:6px; border-left:2px solid #f0c050; padding-left:8px; }
+  #lpBox.on { display:flex; }
+  #drainBox { display:none; flex-direction:column; gap:6px; border-left:2px solid #4aa3ff; padding-left:8px; }
+  #drainBox.on { display:flex; }
+  #lpBox input:disabled { opacity:.35; }
+  .exRow { display:flex; align-items:center; gap:5px; font-size:11px; }
+  .exRow b { color:#4aa3ff; min-width:14px; } .exRow select, .exRow input { font-size:11px; }
+  .exRow input { width:58px; } .exRow .x { cursor:pointer; color:var(--dim); padding:0 4px; }
+  #whyBox { display:none; margin-top:6px; padding:8px; border:1px solid #5a2a24; border-radius:8px; background:rgba(255,107,90,0.07); }
+  #whyBox.on { display:block; } #whyBox .wt { font-size:12px; color:#ff8a7a; margin-bottom:6px; }
+  #whyBox .fix { display:block; width:100%; text-align:left; margin:4px 0; padding:6px 8px; font-size:12px; line-height:1.3; }
+  #whyBox .fix small { color:var(--dim); } #whyBox .hint { font-size:11px; }
+  #pfBox { display:flex; flex-direction:column; gap:6px; border-left:2px solid #6fd08c; padding-left:8px; margin-top:8px; }
+  #pfBox .fix { display:block; width:100%; text-align:left; margin:3px 0; padding:5px 8px; font-size:12px; line-height:1.3; }
+  #pfOut { font-size:12px; line-height:1.4; } #pfOut .ok { color:#6fd08c; } #pfOut .bad { color:#ff8a7a; }
+  #drainOk { font-size:12px; } #drainOk.ok { color:#6fd08c; } #drainOk.bad { color:#ff6b5a; }
+  .ctl2 { display:grid; grid-template-columns:64px 1fr 1fr; gap:6px; align-items:center; }
+  .ctl2 label { color:var(--dim); font-size:12px; } .ctl2 input { width:100% !important; text-align:right; }
+  #mode { top:12px; left:50%; transform:translateX(-50%); display:none; color:#f0c050; }
+  /* Timeline (step 4b) */
+  #tl { left:12px; right:300px; bottom:12px; height:128px; padding:8px 10px; display:none; flex-direction:column; gap:6px; }
+  #tlHead { display:flex; gap:6px; align-items:center; min-height:26px; font-variant-numeric:tabular-nums; }
+  #tlHead h3 { margin:0 6px 0 0; font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); font-weight:600; }
+  #tlHead button { padding:3px 8px; font-size:12px; }
+  #tlHead button:disabled { opacity:.4; cursor:default; }
+  #tlInfo { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); font-size:12px; }
+  #tlInfo b { color:var(--text); font-weight:600; }
+  #tlMark { width:150px; background:var(--bg); color:var(--text); border:1px solid #f0c050; border-radius:6px; padding:3px 6px; font:inherit; font-size:12px; display:none; }
+  #tlBody { flex:1; overflow:auto; position:relative; border-top:1px solid var(--line); }
+  .lane { position:relative; height:20px; border-bottom:1px solid #232a30; }
+  .lane .nm { position:sticky; left:0; z-index:2; display:inline-block; width:92px; height:20px; line-height:20px; padding-left:2px;
+              font-size:11px; color:var(--dim); background:var(--panel); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lane.sel .nm { color:#f0c050; } .lane.dead .nm { text-decoration:line-through; }
+  .ev { position:absolute; top:5px; width:10px; height:10px; border-radius:50%; background:#5cc8ff; border:1.5px solid #111;
+        cursor:pointer; transform:translateX(-5px); }
+  .ev.design { background:#e6e9ec; } .ev.restore { background:#b48cff; } .ev.reset { background:#7ddc9a; }
+  .ev.grey { background:#3a434b !important; border-color:#555; }
+  .ev:hover, .ev.pick { box-shadow:0 0 0 3px #f0c050; z-index:3; }
+  .ev.mk::after { content:'⚑'; position:absolute; top:-9px; left:6px; color:#f0c050; font-size:10px; }
+  .now { position:absolute; top:0; bottom:0; width:2px; background:#f0c050; opacity:.5; pointer-events:none; }
+  #tip { position:fixed; display:none; z-index:20; pointer-events:none; max-width:360px; font-size:12px; font-variant-numeric:tabular-nums; }
+  #tip span { color:var(--dim); }
+  .brushR { width:44px !important; }
+
+  /* Drains (step 6c) */
+  /* step 7: section workflow */
+  #padTot { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; font-size:12px;
+            border:1px solid var(--line); border-radius:8px; padding:6px 9px; }
+  #padTot span { color:var(--dim); } #padTot .t { grid-column:1 / 3; color:var(--text); font-weight:600; }
+  .sec .lk { float:right; font-size:11px; color:#f0c050; } .sec .js { color:#f0c050 !important; }
+  #design.locked .seg, #design.locked .ctl, #design.locked #lpBox, #design.locked #drainBox, #design.locked #resetRow,
+  #design.locked #bResolve, #design.locked #whyBox { display:none !important; }
+  #dWork { font-size:11px; color:var(--dim); } #dWork b { color:var(--text); font-weight:500; } #dWork .bad { color:#f0c050; }
+  #feats { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+  #feats .seg { display:flex; } #feats .seg button { flex:1; border-radius:0; padding:3px 4px; font-size:12px; }
+  #feats .seg button:first-child { border-radius:6px 0 0 6px; } #feats .seg button:last-child { border-radius:0 6px 6px 0; }
+  .ftr { display:flex; gap:6px; align-items:center; padding:4px 8px; border:1px solid var(--line); border-left:3px solid; border-radius:8px; font-size:12px; }
+  .ftr b { flex:1; font-weight:500; } .ftr input { width:56px; background:var(--bg); color:var(--text); border:1px solid var(--line);
+  border-radius:5px; padding:2px 4px; text-align:right; } .ftr button { padding:1px 6px; }
+  #drains { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+  #drList { display:flex; flex-direction:column; gap:4px; }
+  .drn { padding:6px 9px; border:1px solid var(--line); border-left:3px solid #4aa3ff; border-radius:8px; cursor:pointer; font-variant-numeric:tabular-nums; }
+  .drn:hover { background:#232a30; } .drn.sel { border-color:#f0c050; background:#2a2a22; }
+  .drn b { display:block; } .drn span { color:var(--dim); font-size:11px; } .drn .err { color:#ff8a7a; }
+  #drDetail { display:none; flex-direction:column; gap:7px; border-left:2px solid #4aa3ff; padding-left:8px; }
+  #drDetail.on { display:flex; }
+  #drDetail input[type=text], #drDetail input[type=number], #drDetail select { background:var(--bg); color:var(--text); border:1px solid var(--line);
+     border-radius:6px; padding:3px 5px; font:inherit; font-size:12px; width:100%; text-align:right; }
+  #drDetail input[type=text] { text-align:left; }
+  #drDetail .seg { display:flex; } #drDetail .seg button { flex:1; border-radius:0; padding:3px 6px; font-size:12px; }
+  #drDetail .seg button:first-child { border-radius:6px 0 0 6px; } #drDetail .seg button:last-child { border-radius:0 6px 6px 0; }
+  #drDetail h4 { margin:4px 0 0; font-size:11px; text-transform:uppercase; letter-spacing:.7px; color:var(--dim); font-weight:600; }
+  .g3 { display:grid; grid-template-columns:64px 1fr 1fr; gap:5px; align-items:center; } .g3 label, .g2 label { color:var(--dim); font-size:12px; }
+  .g2 { display:grid; grid-template-columns:64px 1fr; gap:5px; align-items:center; }
+  .shp { border:1px solid var(--line); border-radius:8px; padding:6px; display:flex; flex-direction:column; gap:5px; position:relative; }
+  .shp .x { position:absolute; right:6px; top:4px; cursor:pointer; color:var(--dim); }
+  .shp .bk { display:grid; grid-template-columns:44px 18px 1fr 1fr 1fr; gap:4px; align-items:center; font-size:11px; color:var(--dim); }
+  .shp .bk input[type=checkbox] { margin:0; accent-color:#c8a26a; }
+  #drKv { display:grid; grid-template-columns:auto 1fr; gap:1px 10px; font-variant-numeric:tabular-nums; font-size:12px; }
+  #drKv span { color:var(--dim); }
+  #drState { font-size:11px; color:var(--dim); } #drState.bad { color:#ff8a7a; } #drState.stale { color:#f0c050; }
+  #prof { left:12px; right:300px; bottom:150px; height:200px; display:none; gap:10px; padding:8px 10px; }
+  #prof.on { display:flex; }
+  #prof .pc { position:relative; flex:1; display:flex; flex-direction:column; min-width:0; }
+  #prof .pc.xs { flex:0 0 300px; }
+  #prof canvas { flex:1; width:100%; min-height:0; }
+  #prof .ph { display:flex; justify-content:space-between; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; gap:8px; white-space:nowrap; overflow:hidden; }
+  #prof .ph b { color:var(--text); font-weight:600; }
+  body.prof #stats, body.prof #legend { bottom:362px; }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div id="msg">Loading…</div>
+
+<div class="card" id="top">
+  <b>GRDX</b>
+  <select id="src"></select>
+  <span class="hint">Scroll to zoom · drag to move · double-click to fit</span>
+</div>
+
+<div class="card" id="hover"></div>
+<div class="card" id="mode"></div>
+
+<div class="card" id="panel">
+  <h3>Sections</h3>
+  <div class="row2">
+    <button id="bDraw">＋ Draw section</button>
+    <select id="ezSel" title="Import the #Field outlines from an EziGrade file"></select>
+  </div>
+  <div id="secs"></div>
+  <div id="padTot" style="display:none"></div>
+  <div class="hint" id="nosecs">No sections yet. Draw one, or import the outlines from an EziGrade file.</div>
+  <div id="detail">
+    <input type="text" id="dName" title="Section name (Enter to save)">
+    <div class="kv" id="dKv"></div>
+    <div class="row2"><button id="bLock" title="A locked section keeps its design. Sections solved next to it join on to it with no step">🔒 Lock</button><span class="hint" id="lockHint"></span></div>
+    <div class="row2">
+      <label class="hint">Grid</label>
+      <input type="number" id="dSpacing" value="5" min="1" max="50" step="1" style="width:64px">
+      <span class="hint">m</span>
+      <button id="bGrid">Show grid</button>
+    </div>
+    <div id="design">
+      <h3>Design</h3>
+      <div class="seg"><button id="mBest" title="Least-squares plane through the natural, then balanced">Best fit</button>
+        <button id="mPlane" title="You set the main and cross grade; height is set to balance cut and fill">Set slopes</button>
+        <button id="mLP" title="The least dirt moved, within the limits you set: slopes, smoothing, max cut/fill, import">Variable</button>
+        <button id="mDrain" title="No set bearing: every cell falls to an exit. The least dirt moved, within your limits">Drain</button></div>
+      <div class="ctl"><label>Main %</label><input type="range" id="rMain" min="-0.3" max="0.6" step="0.005"><input type="number" id="nMain" step="0.005"></div>
+      <div class="ctl"><label>Cross %</label><input type="range" id="rCross" min="-0.3" max="0.3" step="0.005"><input type="number" id="nCross" step="0.005"></div>
+      <div class="ctl"><label>Bearing °</label><button id="bAuto" title="Follow the natural fall">Auto</button><input type="number" id="nBear" step="1" min="0" max="360"></div>
+      <div class="ctl"><label>Cut : fill</label><input type="range" id="rRatio" min="1" max="2" step="0.05"><input type="number" id="nRatio" step="0.05" min="0.1"></div>
+      <div id="lpBox">
+        <div class="ctl2"><label>Main %</label><input type="number" id="lMainMin" step="0.01" title="Min main fall %" placeholder="min"><input type="number" id="lMainMax" step="0.01" title="Max main fall %" placeholder="max"></div>
+        <div class="ctl2"><label>Cross %</label><input type="number" id="lCrossMin" step="0.01" title="Min cross fall % (− = rises to the right)" placeholder="min"><input type="number" id="lCrossMax" step="0.01" title="Max cross fall %" placeholder="max"></div>
+        <div class="ctl"><label title="Max change in grade, % per 100 m. Blank = off">Smooth</label><input type="range" id="rSmooth" min="0.01" max="1" step="0.01"><input type="number" id="lSmooth" step="0.01" min="0" placeholder="off"></div>
+        <div class="ctl"><label>Max cut m</label><input type="range" id="rCut" min="0.05" max="1.5" step="0.01"><input type="number" id="lCut" step="0.01" min="0" placeholder="none"></div>
+        <div class="ctl"><label>Max fill m</label><input type="range" id="rFill" min="0.05" max="1.5" step="0.01"><input type="number" id="lFill" step="0.01" min="0" placeholder="none"></div>
+        <div class="ctl2"><label>Height m</label><input type="number" id="lZMin" step="0.1" placeholder="min"><input type="number" id="lZMax" step="0.1" placeholder="max"></div>
+        <div class="ctl2"><label title="Bank m³ brought in (+) or taken away (−)">Import m³</label><input type="number" id="lImp" step="100" value="0"><span class="hint">+ in, − out</span></div>
+        <div class="ctl2"><label title="Spacing of the design's control points. Smaller = follows the ground closer, slower">Knots m</label><input type="number" id="lKnot" step="5" min="5" value="20"><span class="hint" id="lGot"></span></div>
+        <div class="ctl2"><label title="How far design may sit from the locked neighbour's edge (join) and from a fixed feature. Blank = 0.02 m">Hold ± m</label><input type="number" id="lHinge" step="0.01" min="0" placeholder="join 0.02" title="Join to a locked neighbour, ± m"><input type="number" id="lFixed" step="0.01" min="0" placeholder="fixed 0.02" title="Fixed features, ± m"></div>
+      </div>
+      <div id="drainBox">
+        <div class="ctl"><label title="Min fall along the water's path to the exit, %">Min fall %</label><input type="range" id="rDrain" min="0.01" max="0.3" step="0.01"><input type="number" id="lDrain" step="0.01" min="0" value="0.02"></div>
+        <div class="row2"><span class="hint">Exits:</span>
+          <button id="bExAuto" title="Where the water already leaves the section (found on the natural surface)">Natural</button>
+          <button id="bExPlace" title="Click the map to add an exit where you want the water to go">Place</button></div>
+        <div class="row2"><span class="hint">or into</span><select id="exDrain" title="A drawn drain is the exit line: the section falls into it"><option value="">— no drain —</option></select></div>
+        <div id="exList"></div>
+        <div id="drainOk"></div>
+      </div>
+      <div class="row2"><button id="bCF">Cut/fill map</button><button id="bResolve" style="display:none">Re-solve</button></div>
+      <div id="dState"></div>
+      <div id="dWork"></div>
+      <div id="whyBox"></div>
+      <div class="row2" id="resetRow"><span class="hint">Reset to natural:</span>
+        <button id="bResetAll" title="The whole section goes back to natural (an event: undo brings it back)">Section</button>
+        <button id="bResetPoly" title="Draw an area: inside it, design = natural">Draw</button>
+        <button id="bResetBrush" title="Drag to brush an area back to natural">Brush</button>
+        <input type="number" id="brushR" class="brushR" value="10" min="2" max="100" step="1" title="Brush radius (m)"><span class="hint">m</span></div>
+    </div>
+    <div class="hint">Drag a corner to move it. Drag a mid-point dot to add a corner. Alt-click a corner to remove it.</div>
+    <div class="row2"><button class="warn" id="bDel">Delete section</button></div>
+  </div>
+  <div id="feats">
+    <h3>Features</h3>
+    <div class="seg"><button data-ft="nogo" title="Draw an area with no cut (shallow topsoil, pipes)">No-go</button>
+      <button data-ft="cutonly" title="Draw an area with no fill">Cut only</button>
+      <button data-ft="borrow" title="Draw an area that may be dug deeper (past max cut) to supply dirt. No fill">Borrow</button>
+      <button data-ft="fixed" title="Click a point, or a line (gateway, road, bank), held at its height">Fixed</button></div>
+    <div id="ftList"></div>
+    <div class="hint" id="ftHint">Features apply to every Variable or Drain design they touch.</div>
+  </div>
+  <div id="drains">
+    <div class="row2"><h3 style="flex:1">Drains</h3><button id="bDrawDrain" title="Click points from the inlet to the outlet">＋ Draw drain</button></div>
+    <div id="drList"></div>
+    <div id="drDetail">
+      <input type="text" id="drName" title="Drain name (Enter to save)">
+      <div class="g2"><label>Cut into</label><div class="seg"><button data-on="design" title="The section design where there is one, natural elsewhere">Design</button><button data-on="natural">Natural</button></div></div>
+      <div class="g2"><label title="Where the dug-out dirt goes">Spoil</label><div class="seg" id="drSpoil"><button data-sp="banks">Banks</button><button data-sp="balance" title="Counted in the section's cut/fill balance">Section</button></div></div>
+      <h4>Profile (long section)</h4>
+      <div class="g3"><label title="Invert height at the inlet / outlet. Blank = free">Ends m</label><input type="number" step="0.01" data-p="inlet_z" placeholder="inlet free"><input type="number" step="0.01" data-p="outlet_z" placeholder="outlet free"></div>
+      <div class="g3"><label title="Fall of the invert, inlet to outlet, %">Grade %</label><input type="number" step="0.01" data-p="min_grade" placeholder="min"><input type="number" step="0.01" data-p="max_grade" placeholder="max"></div>
+      <div class="g3"><label title="Min depth below ground (m) · max change of grade, % per 100 m">Depth/smooth</label><input type="number" step="0.05" min="0" data-p="min_depth" placeholder="min depth"><input type="number" step="0.05" min="0" data-p="smooth" placeholder="smooth off"></div>
+      <div class="row2"><button id="drFit" title="Cheapest invert within these limits (clears hand-dragged points)">Best fit</button><span class="hint" id="drPins"></span></div>
+      <h4>Cross section</h4>
+      <div id="drShapes"></div>
+      <div class="row2"><button id="drAddShape" title="A new cross section from this chainage on (the numbers blend between them)">＋ Change shape at ch</button>
+        <input type="number" id="drShapeCh" step="10" min="0" style="width:64px" title="Chainage, m"></div>
+      <h4>Report</h4>
+      <div id="drKv"></div>
+      <div id="drState"></div>
+      <div class="row2"><button id="drCsv" title="Chainage table as CSV (opens in Excel), saved in the project's drains/ folder">Chainage CSV</button>
+        <button class="warn" id="drDel">Delete drain</button></div>
+    </div>
+  </div>
+  <div id="water">
+    <h3>Water on natural</h3>
+    <div class="row2">
+      <button id="bFlow" title="Flow lines: thicker = more catchment">Flow</button>
+      <button id="bPond" title="Hollows that hold water, filled to where they spill">Ponding</button>
+      <select id="wScope"><option value="survey">Whole survey</option><option value="sec">This section</option></select>
+    </div>
+    <div class="row2 hint">
+      Lines ≥ <input type="number" id="wCatch" value="0.5" min="0.05" step="0.1" title="Smallest catchment that gets a flow line"> ha
+      · ponds ≥ <input type="number" id="wDepth" value="2" min="0" step="1" title="Shallower water is ignored"> cm
+    </div>
+    <div class="hint" id="wSum"></div>
+    <table id="pondT"></table>
+    <div id="pfBox">
+      <h3>Fix a pond</h3>
+      <div class="row2">
+        <select id="pfWay" title="Suggest tries a drain cut first. Fit to my limits goes straight to a section."><option value="suggest">Suggest</option><option value="fit">Fit to my limits</option></select>
+        <select id="pfMode" title="How the section is designed if a drain cut won't do"><option value="variable">Variable</option><option value="drain">Drain to exit</option><option value="plane">Plane</option></select>
+      </div>
+      <div class="ctl2"><label>Max cut</label><input type="number" id="pfCut" step="0.05" min="0" placeholder="none" title="m"><span class="hint">m</span>
+        <label>Max fill</label><input type="number" id="pfFill" step="0.05" min="0" placeholder="none" title="m"><span class="hint">m</span>
+        <label>Min fall</label><input type="number" id="pfFall" value="0.05" step="0.01" min="0" title="% along the water's path"><span class="hint">%</span>
+        <label>Drain ≤</label><input type="number" id="pfDrain" value="0.5" step="0.05" min="0" title="Deepest a drain cut may be (Suggest)"><span class="hint">m deep</span>
+        <label>Grow ≤</label><input type="number" id="pfGrow" value="200" step="20" min="20" title="How far out from the pond and the path a section may grow"><span class="hint">m</span></div>
+      <button id="pfGo" title="Click a pond, then click where its water should go">Pick pond, then exit</button>
+      <div id="pfOut" class="hint"></div>
+      <div class="row2" id="pfAct" style="display:none"><button id="pfOk">Accept</button><button id="pfNo">Discard</button></div>
+    </div>
+  </div>
+  <div class="hint" id="evCount" style="margin-top:auto"></div>
+</div>
+
+<div class="card" id="stats"></div>
+
+<div class="card" id="tl">
+  <div id="tlHead">
+    <h3>Timeline</h3>
+    <button id="bUndo" title="Undo (⌘Z)">↶</button><button id="bRedo" title="Redo (⇧⌘Z)">↷</button>
+    <div id="tlInfo">Hover a dot to see that state on the map. Click it to pin it.</div>
+    <input type="text" id="tlMark" placeholder="Bookmark name, Enter">
+    <button id="bMark" style="display:none">⚑ Bookmark</button>
+    <button id="bRestSec" style="display:none"></button>
+    <button id="bRestJob" style="display:none">Restore whole job here</button>
+    <button id="bTlClose" style="display:none" title="Back to now (Esc)">✕</button>
+  </div>
+  <div id="tlBody"></div>
+</div>
+<div class="card" id="prof">
+  <div class="pc"><div class="ph"><span><b id="pTitle"></b> · long section · drag the blue line to hold a point, alt-click a point to let it go</span><span id="pInfo"></span></div><canvas id="pCv"></canvas></div>
+  <div class="pc xs"><div class="ph"><span>Cross section <b id="xTitle"></b></span><span id="xInfo"></span></div><canvas id="xCv"></canvas></div>
+</div>
+<div class="card" id="tip"></div>
+
+<div class="card" id="legend">
+  <div class="row"><span id="lgName">Height (m)</span><span id="span"></span></div>
+  <div id="ramp"></div>
+  <div class="row"><span id="zlo"></span><span id="zhi"></span></div>
+</div>
+
+<script>
+// Terrain ramp: low = deep blue-green, high = sand/white. Stops are [t, r, g, b].
+const STOPS = [[0,32,70,140],[.2,40,130,170],[.4,70,170,120],[.6,190,200,90],[.8,215,150,70],[1,245,235,220]];
+function ramp(t) {
+  t = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < STOPS.length; i++) if (t <= STOPS[i][0]) {
+    const a = STOPS[i-1], b = STOPS[i], k = (t - a[0]) / (b[0] - a[0]);
+    return [0,1,2].map(j => Math.round(a[j+1] + k * (b[j+1] - a[j+1])));
+  }
+  return STOPS.at(-1).slice(1);
+}
+const RAMP_CSS = document.getElementById('ramp').style.background =
+  `linear-gradient(90deg, ${STOPS.map(s => `rgb(${s[1]},${s[2]},${s[3]}) ${s[0]*100}%`).join(',')})`;
+
+const cv = document.getElementById('map'), ctx = cv.getContext('2d');
+let D = null, view = {s:1, x:0, y:0}, cols = null, lo = 0, hi = 1, bucket = null;
+
+function size() {
+  const r = devicePixelRatio || 1;
+  cv.width = innerWidth * r; cv.height = innerHeight * r;
+  cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+  draw();
+}
+function fit() {
+  if (!D) return;
+  const w = D.summary.e_max - D.summary.e_min, h = D.summary.n_max - D.summary.n_min;
+  view.s = 0.88 * Math.min(innerWidth / w, innerHeight / h);
+  view.x = (innerWidth - w * view.s) / 2;
+  view.y = (innerHeight + h * view.s) / 2;
+  draw();
+}
+const sx = x => view.x + x * view.s, sy = y => view.y - y * view.s;   // map metres → screen px
+
+function draw() {
+  const r = devicePixelRatio || 1;
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+  ctx.fillStyle = '#14181c'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  if (!D) return;
+  const n = D.x.length, dot = Math.max(1.5, Math.min(6, view.s * 2.2));
+  for (let i = 0; i < n; i++) {
+    const px = sx(D.x[i]), py = sy(D.y[i]);
+    if (px < -dot || py < -dot || px > innerWidth + dot || py > innerHeight + dot) continue;
+    ctx.fillStyle = cols[i];
+    ctx.fillRect(px - dot / 2, py - dot / 2, dot, dot);
+  }
+  drawGrid();
+  drawDesign();
+  drawWhy();
+  drawWater();
+  drawPondFix();
+  drawSections();
+  drawGhost();
+  scaleBar();
+}
+function scaleBar() {
+  const target = 120 / view.s, p = 10 ** Math.floor(Math.log10(target));
+  const m = [1, 2, 5, 10].map(k => k * p).filter(v => v <= target).at(-1), w = m * view.s;
+  const x = innerWidth / 2 - w / 2, y = innerHeight - (TL_ON ? 160 : 26);
+  ctx.strokeStyle = '#e6e9ec'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y - 5); ctx.stroke();
+  ctx.fillStyle = '#e6e9ec'; ctx.font = '11px -apple-system'; ctx.textAlign = 'center';
+  ctx.fillText(m >= 1000 ? `${m / 1000} km` : `${m} m`, innerWidth / 2, y - 8);
+}
+
+// Nearest point lookup: 10 m buckets.
+function buildBuckets() {
+  bucket = new Map();
+  for (let i = 0; i < D.x.length; i++) {
+    const k = Math.floor(D.x[i] / 10) + ',' + Math.floor(D.y[i] / 10);
+    (bucket.get(k) || bucket.set(k, []).get(k)).push(i);
+  }
+}
+function nearest(mx, my) {
+  let best = -1, bd = Infinity;
+  const bx = Math.floor(mx / 10), by = Math.floor(my / 10);
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++)
+    for (const i of bucket.get((bx + a) + ',' + (by + b)) || []) {
+      const d = (D.x[i] - mx) ** 2 + (D.y[i] - my) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+  return bd < 400 ? best : -1;       // within 20 m
+}
+
+
+// ---------- Sections (step 2). Every change is one API call → one event in history/. ----------
+let SECS = [], selId = null, drawPts = null, G = null, showGrid = false, vdrag = null, hoverV = null;
+const $ = id => document.getElementById(id);
+const toLocal = c => c.map(([e, n]) => [e - D.origin[0], n - D.origin[1]]);
+const toMGA = c => c.map(([x, y]) => [x + D.origin[0], y + D.origin[1]]);
+const sel = () => SECS.find(s => s.id === selId);
+function edges(s) { return toLocal(s.coords); }
+
+function setSecs(r) {
+  if (!r.ok) { flash(r.msg); return false; }
+  SECS = r.sections;
+  if (selId && !sel()) { selId = null; G = null; }
+  $('evCount').textContent = r.project ? `${r.events} events in history/ · project ${r.project}` : '';
+  const ez = $('ezSel'); const keep = ez.value;
+  ez.innerHTML = '<option value="">Import EziGrade fields…</option>' + r.ezigrade.map(f => `<option>${f}</option>`).join('');
+  ez.value = keep && r.ezigrade.includes(keep) ? keep : '';
+  TL_ON = !!r.project; $('tl').style.display = TL_ON ? 'flex' : 'none';
+  if (TL_ON) loadTimeline();
+  renderList(); draw(); return true;
+}
+function renderList() {
+  $('secs').innerHTML = SECS.map(s => `<div class="sec ${s.id === selId ? 'sel' : ''}" data-id="${s.id}">
+      <b>${esc(s.name)}</b><span>${s.ha} ha · falls ${s.fall_pct.toFixed(2)} % to ${Math.round(s.bearing)}°</span></div>`).join('');
+  $('nosecs').style.display = SECS.length ? 'none' : 'block';
+  for (const el of document.querySelectorAll('.sec')) el.onclick = () => select(el.dataset.id);
+  const s = sel();
+  $('detail').style.display = s ? 'flex' : 'none';
+  renderDesign();
+  if (!s) return;
+  if (document.activeElement !== $('dName')) $('dName').value = s.name;
+  const kv = (k, v) => `<span>${k}</span><div>${v}</div>`;
+  $('dKv').innerHTML = kv('Area', `${s.ha} ha`) + kv('Corners', s.coords.length) +
+    kv('Main slope', `${s.fall_pct.toFixed(3)} % to ${s.bearing.toFixed(1)}°`) +
+    kv('Survey pts', s.points.toLocaleString()) + kv('From', esc(s.source)) +
+    (G ? kv('Grid', `${G.cells.toLocaleString()} cells at ${G.spacing} m` +
+              (G.edge ? ` · <span style="color:#f0c050">${G.edge} past survey edge</span>` : '')) +
+         kv('Natural', `${G.z_min.toFixed(2)} – ${G.z_max.toFixed(2)} m`) : '');
+  $('bGrid').classList.toggle('on', showGrid);
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function flash(m) { const el = $('mode'); el.textContent = m; el.style.display = 'block'; setTimeout(() => { if (!drawPts) el.style.display = 'none'; }, 3000); }
+
+async function select(id) { selId = id; if (TL) renderTimeline(); G = null; DZ = null; renderList(); draw(); loadDesign(); if (showGrid) await loadGrid();
+  if (W && $('wScope').value === 'sec') loadWater(); }
+async function loadGrid() {
+  const s = sel(); if (!s) return;
+  const t = performance.now();
+  const r = await pywebview.api.grid(s.id, +$('dSpacing').value || 5);
+  if (!r.ok) { flash(r.msg); renderDesign(); return; }
+  G = r; G.ms = Math.round(performance.now() - t); renderList(); draw();
+}
+
+function drawSections() {
+  if (!D) return;
+  ctx.lineJoin = 'round';
+  for (const s of SECS) {
+    const c = edges(s), on = s.id === selId;
+    ctx.beginPath(); c.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); ctx.closePath();
+    ctx.fillStyle = on ? 'rgba(240,192,80,.10)' : 'rgba(255,255,255,.05)'; ctx.fill();
+    ctx.strokeStyle = on ? '#f0c050' : 'rgba(255,255,255,.85)'; ctx.lineWidth = on ? 2.5 : 1.5; ctx.stroke();
+    const cx = c.reduce((a, p) => a + p[0], 0) / c.length, cy = c.reduce((a, p) => a + p[1], 0) / c.length;
+    ctx.font = '600 12px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+    ctx.strokeText(s.name, sx(cx), sy(cy)); ctx.fillStyle = '#fff'; ctx.fillText(s.name, sx(cx), sy(cy));
+    if (on && !drawPts) {
+      c.forEach(([x, y], i) => {
+        const [x2, y2] = c[(i + 1) % c.length];
+        dot(sx((x + x2) / 2), sy((y + y2) / 2), 3.5, 'rgba(240,192,80,.55)');
+        dot(sx(x), sy(y), hoverV === i ? 7 : 5.5, '#f0c050');
+      });
+      // downhill arrow from the centre
+      const t = s.bearing * Math.PI / 180, L = 40;
+      arrow(sx(cx), sy(cy) + 14, sx(cx) + L * Math.sin(t), sy(cy) + 14 - L * Math.cos(t));
+    }
+  }
+  if (drawPts && drawPts.length) {
+    ctx.beginPath(); drawPts.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    if (drawPts.mouse) ctx.lineTo(sx(drawPts.mouse[0]), sy(drawPts.mouse[1]));
+    ctx.strokeStyle = '#f0c050'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    drawPts.forEach(([x, y]) => dot(sx(x), sy(y), 4.5, '#f0c050'));
+  }
+}
+function dot(x, y, r, c) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = c; ctx.fill();
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5; ctx.stroke(); }
+function arrow(x1, y1, x2, y2) {
+  const a = Math.atan2(y2 - y1, x2 - x1);
+  ctx.strokeStyle = '#5cc8ff'; ctx.fillStyle = '#5cc8ff'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 - 9 * Math.cos(a - .45), y2 - 9 * Math.sin(a - .45));
+  ctx.lineTo(x2 - 9 * Math.cos(a + .45), y2 - 9 * Math.sin(a + .45)); ctx.closePath(); ctx.fill();
+}
+function legend() {   // the ramp shows the section's range while its grid is on
+  if (cfOn()) {
+    $('ramp').style.background = `linear-gradient(90deg, ${[-1,-.5,0,.5,1].map(t => `rgb(${cfColour(t * DZ.lim).join(',')})`).join(',')})`;
+    $('lgName').textContent = 'Fill ← → Cut (m)'; $('span').textContent = '';
+    $('zlo').textContent = (-DZ.lim).toFixed(2); $('zhi').textContent = '+' + DZ.lim.toFixed(2); return;
+  }
+  $('ramp').style.background = RAMP_CSS;
+  const g = G && showGrid && sel();
+  $('zlo').textContent = (g ? G.z_min : lo).toFixed(2);
+  $('zhi').textContent = (g ? G.z_max : hi).toFixed(2);
+  $('lgName').textContent = g ? `Section height (m)` : 'Height (m)';
+  $('span').textContent = `${((g ? G.z_max - G.z_min : D.summary.z_max - D.summary.z_min)).toFixed(2)} m fall`;
+}
+function drawGrid() {
+  if (D) legend();
+  if (!G || !showGrid || !sel()) return;
+  const t = G.bearing * Math.PI / 180, h = G.spacing * view.s / 2;
+  const ux = Math.sin(t), uy = -Math.cos(t), vx = Math.cos(t), vy = Math.sin(t);   // screen axes (y down)
+  const zl = G.z_min, zh = Math.max(G.z_max, zl + 0.01);
+  for (let i = 0; i < G.x.length; i++) {
+    const px = sx(G.x[i]), py = sy(G.y[i]);
+    if (px < -h * 2 || py < -h * 2 || px > innerWidth + h * 2 || py > innerHeight + h * 2) continue;
+    const [r, g, b] = ramp((G.z[i] - zl) / (zh - zl));
+    ctx.fillStyle = G.flag[i] ? 'rgba(240,192,80,.9)' : `rgb(${r},${g},${b})`;
+    ctx.beginPath();
+    ctx.moveTo(px + (ux + vx) * h, py + (uy + vy) * h); ctx.lineTo(px + (ux - vx) * h, py + (uy - vy) * h);
+    ctx.lineTo(px - (ux + vx) * h, py - (uy + vy) * h); ctx.lineTo(px - (ux - vx) * h, py - (uy - vy) * h);
+    ctx.closePath(); ctx.fill();
+    if (h > 5) { ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+}
+
+// Hit tests in screen pixels
+function hitVertex(mx, my) {
+  const s = sel(); if (!s) return null;
+  const c = edges(s);
+  for (let i = 0; i < c.length; i++) if (Math.hypot(sx(c[i][0]) - mx, sy(c[i][1]) - my) < 9) return {i, mid: false};
+  for (let i = 0; i < c.length; i++) {
+    const [x2, y2] = c[(i + 1) % c.length];
+    if (Math.hypot(sx((c[i][0] + x2) / 2) - mx, sy((c[i][1] + y2) / 2) - my) < 8) return {i, mid: true};
+  }
+  return null;
+}
+function hitSection(x, y) {   // map coords; last drawn on top
+  for (let k = SECS.length - 1; k >= 0; k--) {
+    const c = edges(SECS[k]); let ins = false;
+    for (let i = 0, j = c.length - 1; i < c.length; j = i++)
+      if ((c[i][1] > y) !== (c[j][1] > y) && x < c[i][0] + (y - c[i][1]) * (c[j][0] - c[i][0]) / (c[j][1] - c[i][1])) ins = !ins;
+    if (ins) return SECS[k].id;
+  }
+  return null;
+}
+const mapXY = e => [(e.clientX - view.x) / view.s, (view.y - e.clientY) / view.s];
+
+function startDraw() {
+  setBrush(false); drawPts = []; drawFor = 'section'; selId = null; G = null; renderList();
+  $('bDraw').classList.add('on'); cv.style.cursor = 'crosshair';
+  $('mode').textContent = 'Click corners · double-click or Enter to finish · Backspace undoes a corner · Esc cancels';
+  $('mode').style.display = 'block'; draw();
+}
+function endDraw() { drawPts = null; drawFor = null; $('bResetPoly').classList.remove('on'); $('bDraw').classList.remove('on'); cv.style.cursor = ''; $('mode').style.display = 'none'; draw(); }
+async function finishDraw() {
+  const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
+  if (pts.length < 3) { flash('A section needs at least 3 corners'); return; }
+  const forReset = drawFor === 'reset'; endDraw();
+  if (forReset) return resetArea({poly: toMGA(pts)});
+  const r = await pywebview.api.add_section(toMGA(pts), null);
+  if (setSecs(r)) select(r.result);
+}
+
+async function load(id) {
+  document.getElementById('msg').textContent = 'Loading…';
+  const r = await pywebview.api.load(id);
+  if (!r.ok) { document.getElementById('msg').textContent = r.msg; return; }
+  document.getElementById('msg').textContent = '';
+  D = r;
+  // Colour by height, clipped to the 1st–99th percentile so a few odd points don't flatten the ramp.
+  const zs = Float64Array.from(D.z).sort();
+  lo = zs[Math.floor(zs.length * .01)]; hi = zs[Math.floor(zs.length * .99)];
+  cols = D.z.map(z => `rgb(${ramp((z - lo) / (hi - lo)).join(',')})`);
+  buildBuckets();
+  const s = D.summary, ha = (s.e_max - s.e_min) * (s.n_max - s.n_min) / 1e4;
+  document.getElementById('zlo').textContent = lo.toFixed(2);
+  document.getElementById('zhi').textContent = hi.toFixed(2);
+  document.getElementById('span').textContent = `${(s.z_max - s.z_min).toFixed(2)} m fall`;
+  const cell = (k, v) => `<div><span>${k}</span>${v}</div>`;
+  STATS_HTML = document.getElementById('stats').innerHTML =
+    cell('Points', s.count.toLocaleString()) +
+    (s.runs ? cell('Runs', s.runs) : '') +
+    cell('Lowest', s.z_min.toFixed(3) + ' m') + cell('Highest', s.z_max.toFixed(3) + ' m') +
+    cell('Extent', `${Math.round(s.e_max - s.e_min)} × ${Math.round(s.n_max - s.n_min)} m (${Math.round(ha)} ha box)`) +
+    cell('Source', s.source);
+  fit();
+  const isProj = id.startsWith('project:');
+  $('panel').style.display = isProj ? 'flex' : 'none';
+  selId = null; G = null; DZ = null; W = null; wFlow = wPond = false; renderWater(); endDraw();
+  setSecs(isProj ? await pywebview.api.sections() : {ok: true, sections: [], ezigrade: [], project: null});
+}
+
+// Pan / zoom
+let drag = null;
+let downAt = null;
+cv.addEventListener('mousedown', e => {
+  downAt = {x: e.clientX, y: e.clientY};
+  if (drawPts) return;
+  if (brushOn) { brush = [mapXY(e)]; draw(); return; }
+  const h = hitVertex(e.clientX, e.clientY);
+  if (h) {
+    const c = edges(sel());
+    if (e.altKey && !h.mid) {                       // remove a corner
+      if (c.length <= 3) { flash('A section needs at least 3 corners'); return; }
+      c.splice(h.i, 1); saveEdit(c); return;
+    }
+    if (h.mid) { c.splice(h.i + 1, 0, mapXY(e)); h.i += 1; }
+    vdrag = {i: h.i, c}; return;
+  }
+  drag = {x: e.clientX, y: e.clientY}; cv.classList.add('drag');
+});
+addEventListener('mouseup', e => {
+  const click = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4;
+  downAt = null;
+  if (vdrag) { const c = vdrag.c; vdrag = null; saveEdit(c); return; }
+  if (brush) { const b = brush; brush = null; resetArea({line: toMGA(b), r: +$('brushR').value || 10}); return; }
+  drag = null; cv.classList.remove('drag');
+  if (!click || e.target !== cv || !D) return;
+  const p = mapXY(e);
+  if (drawPts) { drawPts.push(p); draw(); return; }
+  if (placeExit && sel()) { addExit(p); return; }
+  if (pfPick) { pfClick(p); return; }
+  const id = hitSection(p[0], p[1]);
+  if (id !== selId) id ? select(id) : (selId = null, G = null, renderList(), draw());
+});
+async function saveEdit(c) {
+  const s = sel(); s.coords = toMGA(c); G = null; draw();          // show it now, then save as an event
+  if (setSecs(await pywebview.api.edit_section(s.id, toMGA(c))) && showGrid) loadGrid();
+  loadDesign();
+  if (W && $('wScope').value === 'sec') loadWater();
+}
+addEventListener('mousemove', e => {
+  if (vdrag) { vdrag.c[vdrag.i] = mapXY(e); sel().coords = toMGA(vdrag.c); draw(); return; }
+  if (brush) { brush.push(mapXY(e)); draw(); return; }
+  if (brushOn) { brushAt = mapXY(e); draw(); }
+  if (drawPts) { drawPts.mouse = mapXY(e); draw(); }
+  if (!drag && !drawPts && sel()) {
+    const h = hitVertex(e.clientX, e.clientY), hv = h && !h.mid ? h.i : null;
+    cv.style.cursor = h ? 'pointer' : '';
+    if (hv !== hoverV) { hoverV = hv; draw(); }
+  }
+  if (drag) {
+    view.x += e.clientX - drag.x; view.y += e.clientY - drag.y;
+    drag = {x: e.clientX, y: e.clientY}; draw(); return;
+  }
+  if (!D) return;
+  const i = nearest((e.clientX - view.x) / view.s, (view.y - e.clientY) / view.s), h = document.getElementById('hover');
+  if (i < 0) { h.style.display = 'none'; return; }
+  h.style.display = 'block';
+  h.innerHTML = `<div><span>East</span>${(D.origin[0] + D.x[i]).toFixed(2)}</div>` +
+                `<div><span>North</span>${(D.origin[1] + D.y[i]).toFixed(2)}</div>` +
+                `<div><span>Height</span><b>${D.z[i].toFixed(3)} m</b></div>` + designHover(e) + pondHover(e);
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = Math.exp(-e.deltaY * 0.002);
+  view.x = e.clientX - (e.clientX - view.x) * k;
+  view.y = e.clientY - (e.clientY - view.y) * k;
+  view.s *= k; draw();
+}, {passive: false});
+cv.addEventListener('dblclick', e => {
+  if (drawPts) { drawPts.pop(); finishDraw(); return; }   // the dblclick's 2nd click added a corner
+  fit();
+});
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && TL_ON && !drawPts) {
+    e.preventDefault(); e.shiftKey ? redo() : undo(); return;
+  }
+  if (e.key === 'Escape' && brushOn) { setBrush(false); return; }
+  if (e.key === 'Escape' && PIN) { unpin(); return; }
+  if (drawPts) {
+    if (e.key === 'Escape') endDraw();
+    else if (e.key === 'Enter') finishDraw();
+    else if (e.key === 'Backspace') { drawPts.pop(); draw(); }
+  } else if (e.key === 'Escape' && selId) { selId = null; G = null; renderList(); draw(); }
+});
+$('bDraw').onclick = () => drawPts ? endDraw() : startDraw();
+$('ezSel').onchange = async () => {
+  const f = $('ezSel').value; if (!f) return;
+  const r = await pywebview.api.import_fields(f);
+  if (setSecs(r)) flash(r.result.length ? `Imported ${r.result.length} section(s) from ${f}` : 'Those fields are already imported');
+  $('ezSel').value = '';
+};
+$('dName').onkeydown = async e => { if (e.key === 'Enter') { setSecs(await pywebview.api.rename_section(selId, $('dName').value)); $('dName').blur(); } };
+$('bDel').onclick = async () => {
+  const s = sel(); if (!s) return;
+  // No pop-up: the delete is an event, so it can be brought back from the timeline (step 4b).
+  setSecs(await pywebview.api.delete_section(s.id)); flash(`Deleted ${s.name} (kept in history)`);
+};
+$('bGrid').onclick = async () => { showGrid = !showGrid; if (showGrid) await loadGrid(); renderList(); draw(); };
+$('dSpacing').onchange = () => { if (showGrid) loadGrid(); if (W) loadWater(); };
+addEventListener('resize', size);
+
+// ---------- Plane designs (step 4). Dragging previews; letting go saves one event. ----------
+let DZ = null, showCF = true, STATS_HTML = '', busy = false, queued = null;
+const cfOn = () => DZ && showCF && DZ.sid === selId && sel();
+function cfColour(d, lim) {        // blue = fill, near-white = on grade, red = cut
+  const t = Math.max(-1, Math.min(1, d / (lim || (DZ ? DZ.lim : 0.2)))), k = Math.sqrt(Math.abs(t));
+  const mid = [236, 234, 228], end = t > 0 ? [205, 52, 44] : [36, 104, 214];
+  return mid.map((m, j) => Math.round(m + k * (end[j] - m)));
+}
+function settingsFromUI(method) {
+  const b = $('nBear').value;
+  return {method: method || DZ?.design.method || 'bestfit', main_pct: +$('nMain').value, cross_pct: +$('nCross').value,
+          bearing: $('bAuto').classList.contains('on') || b === '' ? null : +b,
+          ratio: +$('nRatio').value || 1.4, spacing: +$('dSpacing').value || 5, ...lpFromUI(),
+          drain_min: $('lDrain').value === '' ? 0.02 : +$('lDrain').value, exits: EXITS};
+}
+const isLP = m => m === 'lp' || m === 'drain';
+let EXITS = null, placeExit = false;      // exits: null = natural (found by the solver), else the ones you placed
+const LP_IDS = {main_min: 'lMainMin', main_max: 'lMainMax', cross_min: 'lCrossMin', cross_max: 'lCrossMax', smooth: 'lSmooth',
+                max_cut: 'lCut', max_fill: 'lFill', min_z: 'lZMin', max_z: 'lZMax', import_m3: 'lImp', knot: 'lKnot'};
+const LP_DEF = {main_min: 0.02, main_max: null, cross_min: null, cross_max: null, smooth: null, max_cut: null, max_fill: null,
+                min_z: null, max_z: null, import_m3: 0, knot: 20};
+function lpFromUI() {               // a blank box = no limit
+  const o = {};
+  for (const [k, id] of Object.entries(LP_IDS)) { const v = $(id).value.trim(); o[k] = v === '' ? null : +v; }
+  o.import_m3 = o.import_m3 || 0; o.knot = o.knot || 20;
+  return o;
+}
+function putLP(d) {
+  for (const [k, id] of Object.entries(LP_IDS)) {
+    if (document.activeElement === $(id)) continue;
+    const v = d && k in d ? d[k] : LP_DEF[k];
+    $(id).value = v === null || v === undefined ? '' : v;
+  }
+  for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']])
+    if ($(n).value !== '') $(r).value = $(n).value;
+}
+async function loadDesign(settings = null, commit = false) {
+  const s = sel(); if (!s) { DZ = null; renderDesign(); return; }
+  if (!settings && !s.design) { DZ = null; renderDesign(); draw(); return; }
+  if (busy && !commit) { queued = settings; return; }        // keep only the latest preview
+  const full = settings;                                     // what you asked for (the preview runs it on 20 m)
+  if (settings && isLP(settings.method) && !commit)        // live preview on a coarse grid; letting go solves the full grid
+    settings = {...settings, spacing: Math.max(20, settings.spacing || 5)};
+  busy = true;
+  if (commit && settings && isLP(settings.method)) { $('dState').className = ''; $('dState').textContent = 'Solving the full grid…'; }
+  const t = performance.now();
+  const r = await pywebview.api.design(s.id, settings, commit);
+  busy = false;
+  if (!r.ok) {
+    const fits = r.msg.startsWith('No design fits') && full;
+    if (fits) WHY = {sid: s.id, settings: full, r: null}; else flash(r.msg);
+    renderDesign();
+    if (fits) commit ? askWhy() : renderWhy();
+    if (queued) { const q = queued; queued = null; loadDesign(q); }
+    return;
+  }
+  WHY = null; renderWhy();
+  if (sel()?.id !== s.id) return;
+  DZ = r; DZ.sid = s.id; DZ.ms = Math.round(performance.now() - t); DZ.saved = commit || (!settings && !s.design.stale);
+  DZ.lim = Math.max(0.05, Math.min(0.5, Math.max(r.design.stats.max_cut, r.design.stats.max_fill)));
+  DZ.cell = new Map(r.idx.map((c, k) => [c, k]));
+  if (commit) setSecs(await pywebview.api.sections());
+  renderDesign(); draw();
+  if (queued) { const q = queued; queued = null; loadDesign(q); }
+}
+function renderDesign() {
+  const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
+  const method = d ? d.method : null, best = method === 'bestfit';
+  $('mBest').classList.toggle('on', best); $('mPlane').classList.toggle('on', method === 'plane');
+  const lp = isLP(method), dr = method === 'drain';
+  $('mLP').classList.toggle('on', method === 'lp'); $('mDrain').classList.toggle('on', dr); $('lpBox').classList.toggle('on', lp);
+  $('drainBox').classList.toggle('on', dr);
+  for (const id of ['lMainMin', 'lCrossMin']) { $(id).disabled = dr; $(id).title = dr ? 'Off for Drain: the min fall below sets the grade' : ''; }
+  if (dr && document.activeElement !== $('lDrain')) { $('lDrain').value = d.drain_min ?? 0.02; $('rDrain').value = $('lDrain').value; }
+  renderExits(dr ? d : null);
+  putLP(lp ? d : null);
+  const gr = lp && d.got ? d.got : null;
+  $('lGot').textContent = gr && gr.main ? `got ${gr.main[0].toFixed(2)}–${gr.main[1].toFixed(2)} % main` : '';
+  $('bCF').classList.toggle('on', showCF);
+  const put = (r, n, v) => { if (document.activeElement !== $(n)) $(n).value = v; $(r) && ($(r).value = v); };
+  if (d) {
+    put('rMain', 'nMain', +d.main_pct.toFixed(3)); put('rCross', 'nCross', +d.cross_pct.toFixed(3));
+    put(null, 'nBear', +d.bearing.toFixed(1)); put('rRatio', 'nRatio', d.ratio);
+    $('bAuto').classList.toggle('on', !!d.auto_bearing);
+  } else {
+    put('rMain', 'nMain', 0.1); put('rCross', 'nCross', 0); put('rRatio', 'nRatio', 1.4);
+    $('nBear').value = s ? Math.round(s.bearing) : ''; $('bAuto').classList.add('on');
+  }
+  for (const id of ['rMain', 'nMain', 'rCross', 'nCross']) $(id).disabled = best || lp;
+  const stale = s && s.design && s.design.stale && !(DZ && DZ.saved);
+  $('bResolve').style.display = stale ? '' : 'none';
+  const st = $('dState'); st.className = stale ? 'stale' : '';
+  st.textContent = !d ? 'No design yet. Pick Best fit, Set slopes or Variable.'
+    : stale ? 'Outline changed. The map shows a fresh balance; Re-solve saves it.'
+    : placeExit ? "Click the map to place an exit"
+    : DZ && !DZ.saved ? `Preview${lp ? ` (${d.spacing} m grid)` : ''} · ${DZ.ms} ms · let go to save`
+    : `Saved in history${DZ ? ` · ${DZ.ms} ms` : ''}`;
+  const w = WHY && WHY.sid === selId ? WHY.settings : null;
+  if (w) {                                  // no design fits: keep showing the limits you asked for
+    const wm = w.method;
+    $('mLP').classList.toggle('on', wm === 'lp'); $('mDrain').classList.toggle('on', wm === 'drain');
+    $('mBest').classList.remove('on'); $('mPlane').classList.remove('on');
+    $('lpBox').classList.toggle('on', isLP(wm)); $('drainBox').classList.toggle('on', wm === 'drain');
+    putLP(w);
+    for (const id of ['lMainMin', 'lCrossMin']) $(id).disabled = wm === 'drain';
+    if (wm === 'drain' && document.activeElement !== $('lDrain')) $('lDrain').value = w.drain_min ?? 0.02;
+    st.className = 'stale'; st.textContent = 'No design fits these limits. The map still shows the last saved one.';
+  }
+  designStats();
+}
+function designStats() {
+  const el = $('stats');
+  if (GH) { ghostStats(); return; }
+  if (!cfOn()) { el.innerHTML = STATS_HTML; return; }
+  const d = DZ.design, t = d.stats, f = v => Math.round(v).toLocaleString();
+  const cell = (k, v, c) => `<div><span>${k}</span><b style="${c ? 'color:' + c : ''}">${v}</b></div>`;
+  el.innerHTML = cell('Area', `${t.ha.toFixed(2)} ha`) +
+    cell('Cut', f(t.cut_m3) + ' m³', '#ff8a7a') + cell('Fill', f(t.fill_m3) + ' m³', '#7fb0ff') +
+    cell('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + cell('Net', (t.net_m3 > 0 ? '+' : '') + f(t.net_m3) + ' m³') +
+    cell('Per ha', f(t.m3_ha) + ' m³') + cell('Max cut', t.max_cut.toFixed(3) + ' m') + cell('Max fill', t.max_fill.toFixed(3) + ' m') +
+    (t.edge_cells ? cell('Past survey', `<span style="color:#f0c050">${t.edge_cells} cells</span>`) : '') +
+    (DZ.check?.ok !== undefined ? cell('Drains', DZ.check.ok ? '✓ every cell' : `${f(DZ.check.stuck_m2)} m² don't`, DZ.check.ok ? '#6fd08c' : '#ff6b5a') : '') +
+    (DZ.check ? cell('Ponds', DZ.check.ponds ? `${DZ.check.ponds} · ${f(DZ.check.pond_m3)} m³` : 'none', DZ.check.ponds ? '#7fb0ff' : '') : '');
+}
+function drawDesign() {
+  const Z = GH ? GH.cf : (cfOn() ? DZ : null);
+  if (!Z || !showCF) return;
+  const t = Z.bearing * Math.PI / 180, h = Z.spacing * view.s / 2 + 0.3;
+  const ux = Math.sin(t), uy = -Math.cos(t), vx = Math.cos(t), vy = Math.sin(t);
+  for (let i = 0; i < Z.x.length; i++) {
+    const px = sx(Z.x[i]), py = sy(Z.y[i]);
+    if (px < -h * 2 || py < -h * 2 || px > innerWidth + h * 2 || py > innerHeight + h * 2) continue;
+    ctx.fillStyle = `rgb(${cfColour(Z.dz[i], Z.lim).join(',')})`;
+    ctx.beginPath();
+    ctx.moveTo(px + (ux + vx) * h, py + (uy + vy) * h); ctx.lineTo(px + (ux - vx) * h, py + (uy - vy) * h);
+    ctx.lineTo(px - (ux + vx) * h, py - (uy + vy) * h); ctx.lineTo(px - (ux - vx) * h, py - (uy - vy) * h);
+    ctx.closePath(); ctx.fill();
+  }
+  if (Z === DZ && Z.check) drawDrain(Z, ux, uy, vx, vy, h);
+}
+function drawDrain(Z, ux, uy, vx, vy, h) {   // cells that can't reach an exit (red), and the exits
+  ctx.fillStyle = 'rgba(255,60,40,0.85)';
+  for (const c of Z.check.stuck || []) {
+    const k = Z.cell.get(c); if (k === undefined) continue;
+    const px = sx(Z.x[k]), py = sy(Z.y[k]);
+    ctx.beginPath();
+    ctx.moveTo(px + (ux + vx) * h, py + (uy + vy) * h); ctx.lineTo(px + (ux - vx) * h, py + (uy - vy) * h);
+    ctx.lineTo(px - (ux + vx) * h, py - (uy + vy) * h); ctx.lineTo(px - (ux - vx) * h, py - (uy - vy) * h);
+    ctx.closePath(); ctx.fill();
+  }
+  (Z.check.exits_xy || []).forEach(([x, y], i) => {
+    const px = sx(x), py = sy(y);
+    ctx.beginPath(); ctx.arc(px, py, 9, 0, 7); ctx.fillStyle = '#4aa3ff'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#0b1a2a'; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 11px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(i + 1, px, py + 0.5);
+  });
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+}
+// ---------- "Why not" (step 6b): no design fits, so show the cheapest fixes, each one a button ----------
+let WHY = null, whyHot = null;          // {sid, settings, r: report}; whyHot = the fix under the mouse
+async function askWhy() {
+  if (!WHY) return;
+  WHY.busy = true; renderWhy();
+  const w = WHY, r = await pywebview.api.whynot(w.sid, w.settings);
+  if (WHY !== w) return;
+  WHY.busy = false; WHY.r = r.ok ? r : {fixes: [], err: r.msg};
+  if (r.ok && r.fits) WHY = null;
+  renderWhy(); draw();
+}
+function renderWhy() {
+  const el = $('whyBox'), w = WHY && WHY.sid === selId ? WHY : null;
+  el.classList.toggle('on', !!w);
+  if (!w) { el.innerHTML = ''; return; }
+  if (!w.r) {
+    el.innerHTML = w.busy ? '<div class="wt">No design fits. Working out why…</div>'
+      : '<div class="wt">No design fits these limits.</div><button id="bWhy" class="fix">Why not? Find the fixes</button>';
+    if (!w.busy) $('bWhy').onclick = askWhy;
+    return;
+  }
+  const fx = w.r.fixes || [];
+  const head = !fx.length ? (w.r.err || 'No simple fix found. Try fewer limits.')
+    : w.r.together ? 'This would fix it:' : `${fx.length > 1 ? 'Any one of these' : 'This'} would fix it, easiest first:`;
+  el.innerHTML = `<div class="wt">No design fits. ${head}</div>` +
+    fx.map((f, i) => `<button class="fix" data-i="${i}">${f.text}${f.exits_xy ? ' <small>(ringed)</small>' : ''}</button>`).join('') +
+    (fx.length ? `<div class="hint">Click one to apply it and solve. Found in ${w.r.seconds ?? '–'} s.</div>` : '');
+  el.querySelectorAll('.fix').forEach(b => {
+    const f = fx[+b.dataset.i];
+    b.onmouseenter = () => { whyHot = f; draw(); };
+    b.onmouseleave = () => { whyHot = null; draw(); };
+    b.onclick = () => {
+      if (f.set.exits) EXITS = f.set.exits.map(x => ({...x}));
+      const st = {...w.settings, ...f.set};
+      WHY = null; whyHot = null; renderWhy();
+      loadDesign(st, true);
+    };
+  });
+}
+function drawWhy() {                     // the cells a fix needs (shaded amber) and where it moves an exit (ringed)
+  const w = WHY && WHY.sid === selId && WHY.r ? WHY.r : null;
+  if (!w) return;
+  const f = whyHot || w.fixes.find(x => x.strip || x.exits_xy);
+  if (!f) return;
+  if (f.strip) {
+    const t = f.strip.bearing * Math.PI / 180, h = f.strip.size * view.s / 2 + 0.3;
+    const ux = Math.sin(t), uy = -Math.cos(t), vx = Math.cos(t), vy = Math.sin(t);
+    ctx.fillStyle = 'rgba(240,192,80,0.55)';
+    for (const [x, y] of f.strip.xy) {
+      const px = sx(x), py = sy(y);
+      ctx.beginPath();
+      ctx.moveTo(px + (ux + vx) * h, py + (uy + vy) * h); ctx.lineTo(px + (ux - vx) * h, py + (uy - vy) * h);
+      ctx.lineTo(px - (ux + vx) * h, py - (uy + vy) * h); ctx.lineTo(px - (ux - vx) * h, py - (uy - vy) * h);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  (f.exits_xy || []).forEach(([x, y]) => {
+    ctx.beginPath(); ctx.arc(sx(x), sy(y), 13, 0, 7); ctx.lineWidth = 3; ctx.strokeStyle = '#f0c050'; ctx.stroke();
+  });
+}
+function renderExits(d) {
+  const ex = d && d.exits ? d.exits : [], dr = d && d.drains;
+  if (d) EXITS = ex.length && !ex.some(x => x.auto) ? ex.map(x => ({...x})) : null;
+  $('bExAuto').classList.toggle('on', !!d && !EXITS); $('bExPlace').classList.toggle('on', placeExit);
+  $('exList').innerHTML = ex.map((x, i) => x.auto
+    ? `<div class="exRow"><b>${i + 1}</b><span class="hint">found on natural · ${Math.round(x.share * 100)} % of the water</span></div>`
+    : `<div class="exRow" data-i="${i}"><b>${i + 1}</b>
+        <select data-k="mode" title="Hold this exit's design height"><option value="">free</option>
+          <option value="below" ${x.below != null ? 'selected' : ''}>m below natural</option>
+          <option value="z" ${x.z != null ? 'selected' : ''}>height m</option></select>
+        <input type="number" data-k="v" step="0.01" value="${x.below ?? x.z ?? ''}" ${x.below == null && x.z == null ? 'style="display:none"' : ''}>
+        <span class="x" title="Remove this exit">✕</span></div>`).join('');
+  const ok = $('drainOk');
+  ok.className = dr ? (dr.ok ? 'ok' : 'bad') : '';
+  ok.textContent = !dr ? '' : dr.ok ? `✓ Every cell drains to ${ex.length > 1 ? 'an exit' : 'the exit'}`
+    : `✗ ${dr.stuck_m2.toLocaleString()} m² can't reach an exit (red)`;
+}
+$('exList').onchange = e => {
+  const row = e.target.closest('.exRow'); if (!row || !EXITS) return;
+  const x = EXITS[+row.dataset.i], mode = row.querySelector('[data-k=mode]').value, inp = row.querySelector('[data-k=v]');
+  delete x.z; delete x.below;
+  if (mode && inp.value === '') { inp.style.display = ''; inp.focus(); return; }   // pick a number first
+  if (mode) x[mode] = +inp.value;
+  loadDesign(settingsFromUI('drain'), true);
+};
+$('exList').onclick = e => {
+  if (!e.target.classList.contains('x') || !EXITS) return;
+  EXITS.splice(+e.target.closest('.exRow').dataset.i, 1);
+  if (!EXITS.length) EXITS = null;
+  loadDesign(settingsFromUI('drain'), true);
+};
+$('bExAuto').onclick = () => { EXITS = null; placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
+$('bExPlace').onclick = () => { placeExit = !placeExit; cv.style.cursor = placeExit ? 'crosshair' : ''; renderDesign(); };
+function addExit(p) {                   // p in map metres
+  const [[e, n]] = toMGA([p]);
+  EXITS = [...(EXITS || []), {e: +e.toFixed(2), n: +n.toFixed(2)}];
+  loadDesign(settingsFromUI('drain'), true);
+}
+function designHover(e) {
+  if (!cfOn()) return '';
+  const x = (e.clientX - view.x) / view.s, y = (view.y - e.clientY) / view.s, t = DZ.bearing * Math.PI / 180;
+  const dx = x - DZ.origin[0], dy = y - DZ.origin[1];
+  const j = Math.round((dx * Math.sin(t) + dy * Math.cos(t)) / DZ.spacing), i = Math.round((dx * Math.cos(t) - dy * Math.sin(t)) / DZ.spacing);
+  const k = i < 0 || j < 0 || i >= DZ.nv || j >= DZ.nu ? undefined : DZ.cell.get(i * DZ.nu + j);
+  if (k === undefined) return '';
+  const d = DZ.dz[k];
+  return `<div style="border-top:1px solid var(--line);margin-top:4px;padding-top:4px"><span>Natural</span>${DZ.nat[k].toFixed(3)} m</div>` +
+    `<div><span>Design</span>${(DZ.nat[k] - d).toFixed(3)} m</div>` +
+    `<div><span>${d >= 0 ? 'Cut' : 'Fill'}</span><b style="color:${d >= 0 ? '#ff8a7a' : '#7fb0ff'}">${Math.abs(d).toFixed(3)} m</b></div>`;
+}
+function pair(r, n) {             // slider + box: dragging previews, letting go / Enter saves
+  $(r).oninput = () => { $(n).value = $(r).value; loadDesign(settingsFromUI('plane')); };
+  $(r).onchange = () => loadDesign(settingsFromUI('plane'), true);
+  $(n).onchange = () => { $(r).value = $(n).value; loadDesign(settingsFromUI('plane'), true); };
+}
+pair('rMain', 'nMain'); pair('rCross', 'nCross');
+$('rRatio').oninput = () => { $('nRatio').value = $('rRatio').value; loadDesign(settingsFromUI()); };
+$('rRatio').onchange = () => loadDesign(settingsFromUI(), true);
+$('nRatio').onchange = () => { $('rRatio').value = $('nRatio').value; loadDesign(settingsFromUI(), true); };
+$('nBear').onchange = () => { $('bAuto').classList.remove('on'); loadDesign(settingsFromUI(), true); };
+$('bAuto').onclick = () => { $('bAuto').classList.add('on'); loadDesign(settingsFromUI(), true); };
+$('mBest').onclick = () => loadDesign(settingsFromUI('bestfit'), true);
+$('mPlane').onclick = () => loadDesign(settingsFromUI('plane'), true);
+$('mLP').onclick = () => loadDesign(settingsFromUI('lp'), true);
+$('mDrain').onclick = () => loadDesign(settingsFromUI('drain'), true);
+$('rDrain').oninput = () => { $('lDrain').value = $('rDrain').value; loadDesign(settingsFromUI('drain')); };
+$('rDrain').onchange = () => loadDesign(settingsFromUI('drain'), true);
+$('lDrain').onchange = () => { $('rDrain').value = $('lDrain').value; loadDesign(settingsFromUI('drain'), true); };
+for (const id of Object.values(LP_IDS)) $(id).onchange = () => {
+  for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']]) if (id === n && $(n).value !== '') $(r).value = $(n).value;
+  loadDesign(settingsFromUI(isLP(DZ?.design.method) ? DZ.design.method : 'lp'), true);
+};
+for (const [r, n] of [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']]) {
+  const m = () => isLP(DZ?.design.method) ? DZ.design.method : 'lp';
+  $(r).oninput = () => { $(n).value = $(r).value; loadDesign(settingsFromUI(m())); };
+  $(r).onchange = () => loadDesign(settingsFromUI(m()), true);
+}
+$('bResolve').onclick = () => loadDesign(sel().design, true);
+$('bCF').onclick = () => { showCF = !showCF; renderDesign(); draw(); };
+
+// ---------- Water on natural (step 3): flow lines + ponding, computed in Python on a grid. ----------
+let W = null, wFlow = false, wPond = false, pondSel = null;
+function cellXY(c) {            // flat index → map metres (cell centre)
+  const i = Math.floor(c / W.nu), j = c % W.nu, t = W.bearing * Math.PI / 180, s = W.spacing;
+  return [W.origin[0] + s * (j * Math.sin(t) + i * Math.cos(t)), W.origin[1] + s * (j * Math.cos(t) - i * Math.sin(t))];
+}
+function cellAt(x, y) {         // map metres → flat index, or -1
+  const t = W.bearing * Math.PI / 180, dx = x - W.origin[0], dy = y - W.origin[1];
+  const j = Math.round((dx * Math.sin(t) + dy * Math.cos(t)) / W.spacing);
+  const i = Math.round((dx * Math.cos(t) - dy * Math.sin(t)) / W.spacing);
+  return i < 0 || j < 0 || i >= W.nv || j >= W.nu ? -1 : i * W.nu + j;
+}
+async function loadWater() {
+  if (!wFlow && !wPond) { W = null; renderWater(); draw(); return; }
+  let scope = $('wScope').value;
+  if (scope === 'sec') { if (!sel()) { $('wSum').textContent = 'Pick a section, or choose Whole survey.'; W = null; draw(); return; } scope = sel().id; }
+  const t = performance.now();
+  const r = await pywebview.api.water(scope, +$('dSpacing').value || 5, (+$('wDepth').value || 0) / 100, +$('wCatch').value || 0.5);
+  if (!r.ok) { flash(r.msg); renderDesign(); return; }
+  W = r; W.ms = Math.round(performance.now() - t); pondSel = null;
+  W.pts = new Map(); W.wet.forEach((c, k) => W.pts.set(c, k));
+  W.seg = W.from.map((c, k) => [cellXY(c), cellXY(W.to[k]), W.acc[k]]);
+  W.cells_xy = W.wet.map(cellXY);
+  renderWater(); draw();
+}
+function renderWater() {
+  $('bFlow').classList.toggle('on', wFlow); $('bPond').classList.toggle('on', wPond);
+  if (!W) { $('wSum').textContent = ''; $('pondT').innerHTML = ''; return; }
+  const P = W.ponds, vol = P.reduce((a, p) => a + p.volume_m3, 0), ha = P.reduce((a, p) => a + p.area_m2, 0) / 1e4;
+  $('wSum').textContent = `${W.ha} ha at ${W.spacing} m · ${P.length} ponds, ${Math.round(vol).toLocaleString()} m³ over ${ha.toFixed(1)} ha · ${W.ms} ms`;
+  $('pondT').innerHTML = !wPond || !P.length ? '' : '<tr><th>#</th><th>Depth</th><th>Area</th><th>m³</th></tr>' +
+    P.slice(0, 12).map(p => `<tr class="p ${p.id === pondSel ? 'on' : ''}" data-id="${p.id}"><td>${p.id}</td>
+      <td>${(p.max_depth * 100).toFixed(0)} cm</td><td>${(p.area_m2 / 1e4).toFixed(2)} ha</td><td>${p.volume_m3.toLocaleString()}</td></tr>`).join('') +
+    (P.length > 12 ? `<tr><td colspan="4" class="hint">+ ${P.length - 12} smaller</td></tr>` : '');
+  for (const el of document.querySelectorAll('#pondT tr.p')) el.onclick = () => {
+    const p = W.ponds[+el.dataset.id - 1]; pondSel = p.id;
+    view.x = innerWidth / 2 - p.deepest_xy[0] * view.s; view.y = innerHeight / 2 + p.deepest_xy[1] * view.s;
+    renderWater(); draw();
+  };
+}
+function drawWater() {
+  if (!W) return;
+  const h = W.spacing * view.s / 2 + 0.5;
+  if (wPond) for (let k = 0; k < W.wet.length; k++) {
+    const [x, y] = W.cells_xy[k], px = sx(x), py = sy(y);
+    if (px < -h || py < -h || px > innerWidth + h || py > innerHeight + h) continue;
+    const a = Math.min(0.85, 0.25 + W.depth[k] * 2.5), on = W.pid[k] === pondSel;
+    ctx.fillStyle = on ? `rgba(120,220,255,${a})` : `rgba(40,130,255,${a})`;
+    ctx.fillRect(px - h, py - h, 2 * h, 2 * h);
+  }
+  if (wFlow) {
+    const amin = Math.max(1, (+$('wCatch').value || 0.5) * 1e4);
+    ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(92,200,255,.9)';
+    for (const [[x1, y1], [x2, y2], a] of W.seg) {
+      ctx.lineWidth = Math.min(6, 0.8 + 1.4 * Math.log10(a / amin + 1) * Math.min(1.5, view.s * 1.5));
+      ctx.beginPath(); ctx.moveTo(sx(x1), sy(y1)); ctx.lineTo(sx(x2), sy(y2)); ctx.stroke();
+    }
+  }
+  if (wPond) for (const p of W.ponds.slice(0, pondSel ? W.ponds.length : 12)) {
+    if (pondSel && p.id !== pondSel) continue;
+    const [x, y] = p.spill_xy;           // where it spills when full
+    ctx.beginPath(); ctx.arc(sx(x), sy(y), 5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.strokeStyle = '#2882ff'; ctx.lineWidth = 2; ctx.stroke();
+    const [dx, dy] = p.deepest_xy;
+    ctx.font = '600 11px -apple-system'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+    ctx.fillText(p.id, sx(dx), sy(dy) + 4);
+  }
+}
+function pondHover(e) {
+  if (!W || !wPond) return '';
+  const k = W.pts.get(cellAt((e.clientX - view.x) / view.s, (view.y - e.clientY) / view.s));
+  if (k === undefined) return '';
+  const p = W.ponds[W.pid[k] - 1];
+  return `<div style="border-top:1px solid var(--line);margin-top:4px;padding-top:4px"><span>Water</span><b>${(W.depth[k] * 100).toFixed(0)} cm</b> deep</div>` +
+    `<div><span>Pond ${p.id}</span>${(p.area_m2 / 1e4).toFixed(2)} ha · ${p.volume_m3.toLocaleString()} m³</div>` +
+    `<div><span>Full at</span>${p.level.toFixed(3)} m, max ${(p.max_depth * 100).toFixed(0)} cm</div>` +
+    `<div><span>Spills</span>at the white dot</div>`;
+}
+$('bFlow').onclick = () => { wFlow = !wFlow; loadWater(); };
+$('bPond').onclick = () => { wPond = !wPond; loadWater(); };
+for (const id of ['wScope', 'wCatch', 'wDepth']) $(id).onchange = () => loadWater();
+
+// ---------- Pond fix (step 7a): click a pond, click where it should drain to. Preview only until Accept. ----------
+let pfPick = null, PF = null, pfExtra = {}, pfBusy = false;   // pfPick: 'pond' | 'exit'; PF = {pond, to, r}
+function pfLimits() {
+  const n = id => $(id).value === '' ? null : +$(id).value;
+  return {...pfExtra, max_cut: n('pfCut'), max_fill: n('pfFill'), drain_min: n('pfFall'), drain_max: n('pfDrain'),
+          main_min: n('pfFall'), grow_max: n('pfGrow')};
+}
+function pfMode(t) { pfPick = t; cv.style.cursor = t ? 'crosshair' : '';
+  const el = $('mode'); el.textContent = t === 'pond' ? 'Click the pond to fix (Esc to stop)' : t === 'exit' ? 'Now click where its water should go' : '';
+  el.style.display = t ? 'block' : 'none'; $('pfGo').classList.toggle('on', !!t); }
+$('pfGo').onclick = () => {
+  if (pfPick) { pfMode(null); return; }
+  if (!wPond) { wPond = true; loadWater(); }
+  PF = null; pfExtra = {}; renderPF(); pfMode('pond'); draw();
+};
+addEventListener('keydown', e => { if (e.key === 'Escape' && pfPick) { pfMode(null); draw(); } });
+function pfClick(p) {
+  if (pfPick === 'pond') { PF = {pond: p}; pfMode('exit'); draw(); return; }
+  PF.to = p; pfMode(null); runPF();
+}
+async function runPF() {
+  if (!PF || !PF.to) return;
+  pfBusy = true; PF.r = null; renderPF(); draw();
+  const pf = PF, r = await pywebview.api.pond_fix(toMGA([pf.pond])[0], toMGA([pf.to])[0], $('pfWay').value, $('pfMode').value, pfLimits());
+  if (PF !== pf) return;
+  pfBusy = false; PF.r = r; renderPF(); draw();
+}
+const m3 = v => Math.round(v).toLocaleString();
+function renderPF() {
+  const el = $('pfOut'), r = PF && PF.r;
+  $('pfAct').style.display = r && r.ok && r.fits ? 'flex' : 'none';
+  if (!PF) { el.innerHTML = ''; return; }
+  if (pfBusy) { el.innerHTML = 'Working it out…'; return; }
+  if (!r) { el.innerHTML = PF.to ? '' : 'Pond picked. Now click the exit.'; return; }
+  if (!r.ok) { el.innerHTML = `<span class="bad">${r.msg}</span>`; return; }
+  const p = r.pond;
+  let h = `This pond: ${m3(p.volume_m3)} m³ over ${(p.area_m2 / 1e4).toFixed(2)} ha, ${(p.max_depth * 100).toFixed(0)} cm deep.<br>`;
+  if (r.how === 'drain') {
+    const d = r.drain.report;
+    h += `<span class="ok">A drain cut will do it:</span> ${d.length_m} m long, ${d.depth_max.toFixed(2)} m deep at most, ` +
+         `${m3(d.cut_m3)} m³ cut, falls ${d.fall_m.toFixed(2)} m. Accept adds it as a drain you can edit.`;
+  } else {
+    if (r.drain_try) h += `${r.drain_try}<br>`;
+    const s = r.section, last = s.tried[s.tried.length - 1];
+    if (r.fits) h += `<span class="ok">A ${last.ha} ha section fits</span> (grew ${last.ring_m} m out): cut ${m3(s.stats.cut_m3)} / fill ${m3(s.stats.fill_m3)} m³, ` +
+         `max cut ${s.stats.max_cut.toFixed(2)} m. <span class="hint">Preview on a 20 m grid. Accept solves at 5 m, which can need a little more room.</span>`;
+    else h += `<span class="bad">Can't be done within ${$('pfGrow').value} m:</span> at ${last.ha} ha ${last.why}.`;
+  }
+  const w = r.whynot;
+  if (w && w.fixes.length) h += '<div class="hint" style="margin-top:4px">Any one of these would help. Click to try it:</div>' +
+    w.fixes.map((f, i) => `<button class="fix" data-i="${i}">${f.text}</button>`).join('');
+  h += `<div class="hint">${r.seconds} s</div>`;
+  el.innerHTML = h;
+  el.querySelectorAll('.fix').forEach(b => b.onclick = () => pfApply(w.fixes[+b.dataset.i].set));
+}
+function pfApply(set) {           // a why-not fix: put its limits in the boxes (or keep it aside) and try again
+  const box = {max_cut: 'pfCut', max_fill: 'pfFill', drain_min: 'pfFall', main_min: 'pfFall'};
+  for (const [k, v] of Object.entries(set)) box[k] ? ($(box[k]).value = v ?? '') : (pfExtra[k] = v);
+  runPF();
+}
+for (const id of ['pfWay', 'pfMode', 'pfCut', 'pfFill', 'pfFall', 'pfDrain', 'pfGrow']) $(id).onchange = () => runPF();
+$('pfNo').onclick = async () => { await pywebview.api.pond_discard(); PF = null; renderPF(); draw(); };
+$('pfOk').onclick = async () => {
+  $('pfOut').innerHTML = 'Solving at 5 m…'; $('pfAct').style.display = 'none';
+  const r = await pywebview.api.pond_accept(null);
+  if (!r.ok) { $('pfOut').innerHTML = `<span class="bad">${r.msg}</span>`; return; }
+  if (r.fits === false) {          // fitted on 20 m but not at 5 m, even grown a bit
+    PF.r = {...PF.r, fits: false, whynot: r.whynot, section: {...PF.r.section, xy: r.xy, tried: r.tried}};
+    renderPF(); draw(); return;
+  }
+  PF = null; renderPF(); setSecs(r);
+  if (r.result.drain) { await loadDrains(); flash('Pond drain added'); }
+  else { select(r.result.section); flash(r.result.more_m ? `Section added (5 m solve grew it ${r.result.more_m} m more)` : 'Section added'); }
+  if (wPond) loadWater();
+};
+function drawPondFix() {
+  if (!PF) return;
+  const dot = (x, y, c) => { ctx.beginPath(); ctx.arc(sx(x), sy(y), 7, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke(); };
+  const line = (xy, close) => { ctx.beginPath(); xy.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); if (close) ctx.closePath(); };
+  const r = PF.r && PF.r.ok ? PF.r : null;
+  if (r && r.section) {
+    line(r.section.xy, true); ctx.fillStyle = r.fits ? 'rgba(111,208,140,0.14)' : 'rgba(255,107,90,0.10)'; ctx.fill();
+    ctx.setLineDash([8, 5]); ctx.lineWidth = 2; ctx.strokeStyle = r.fits ? '#6fd08c' : '#ff6b5a'; ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (r && r.drain) {
+    line(r.drain.cut, true); ctx.fillStyle = 'rgba(111,208,140,0.35)'; ctx.fill();
+  }
+  if (r) { line(r.path_xy); ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#7fd4ff'; ctx.stroke(); ctx.setLineDash([]); }
+  dot(...(r ? r.pond_xy : PF.pond), '#2882ff');
+  if (PF.to) dot(...PF.to, '#6fd08c');
+}
+
+// ---------- Timeline (step 4b). Every dot is an event in history/events.jsonl; restores add events. ----------
+let TL = null, TL_ON = false, GH = null, PIN = null, hoverSeq = null, drawFor = null;
+let brushOn = false, brush = null, brushAt = null;
+const ghostCache = new Map();
+const evClass = k => k === 'design.set' ? 'design' : k === 'design.reset' ? 'reset'
+  : (k.startsWith('restore') || k === 'undo' || k === 'redo') ? 'restore' : '';
+async function loadTimeline() {
+  const r = await pywebview.api.timeline();
+  if (!r.ok) return;
+  TL = r; ghostCache.clear(); renderTimeline();
+}
+function renderTimeline() {
+  $('bUndo').disabled = !TL.can_undo; $('bRedo').disabled = !TL.can_redo;
+  const evs = TL.events.filter(e => e.kind !== 'bookmark'), W = 22, x0 = 110;
+  const lanes = [{id: null, name: 'Whole job', alive: true}, ...TL.lanes];
+  const col = new Map(evs.map((e, i) => [e.seq, x0 + i * W]));
+  const body = $('tlBody'), atEnd = body.scrollLeft + body.clientWidth >= body.scrollWidth - 30;
+  const width = x0 + evs.length * W + 20;
+  body.innerHTML = lanes.map(l => `<div class="lane ${l.id && l.id === selId ? 'sel' : ''} ${l.alive ? '' : 'dead'}" style="width:${width}px">
+      <span class="nm" title="${esc(l.name)}">${esc(l.name)}</span>` +
+    evs.filter(e => (e.target || null) === l.id).map(e => `<div class="ev ${evClass(e.kind)} ${e.grey ? 'grey' : ''}
+       ${e.bookmark ? 'mk' : ''} ${PIN === e.seq ? 'pick' : ''}" data-seq="${e.seq}" style="left:${col.get(e.seq)}px"></div>`).join('') +
+    '</div>').join('') + (PIN && col.has(PIN) ? `<div class="now" style="left:${col.get(PIN) - 1}px"></div>` : '');
+  if (atEnd) body.scrollLeft = body.scrollWidth;
+  for (const el of body.querySelectorAll('.ev')) {
+    const e = TL.events.find(v => v.seq === +el.dataset.seq);
+    el.onmouseenter = ev => { showTip(e, ev); if (!PIN) ghost(e); };
+    el.onmouseleave = () => { $('tip').style.display = 'none'; if (!PIN) { hoverSeq = null; GH = null; designStats(); draw(); } };
+    el.onclick = () => pin(e);
+  }
+  renderPin();
+}
+function evTime(e) { return e.t.slice(11, 16) + (e.t.slice(0, 10) === new Date().toISOString().slice(0, 10) ? '' : ' ' + e.t.slice(8, 10) + '/' + e.t.slice(5, 7)); }
+function showTip(e, ev) {
+  const t = $('tip'), f = v => Math.round(v).toLocaleString();
+  t.innerHTML = `<div><span>#${e.seq} · ${evTime(e)}</span></div><div>${esc(e.label)}</div>` +
+    (e.cut != null ? `<div><span>After:</span> cut <b style="color:#ff8a7a">${f(e.cut)}</b> · fill <b style="color:#7fb0ff">${f(e.fill)}</b> m³</div>` : '') +
+    (e.bookmark ? `<div style="color:#f0c050">⚑ ${esc(e.bookmark)}</div>` : '') +
+    (e.grey ? '<div><span>Not in effect now: a later restore stepped back past it</span></div>' : '');
+  t.style.display = 'block';
+  const r = ev.target.getBoundingClientRect();
+  t.style.left = Math.max(8, Math.min(innerWidth - 370, r.left - 10)) + 'px'; t.style.top = (r.top - t.offsetHeight - 10) + 'px';
+}
+async function ghost(e) {
+  hoverSeq = e.seq;
+  const sid = e.target || selId, key = e.seq + '|' + sid;
+  let g = ghostCache.get(key);
+  if (!g) {
+    g = await pywebview.api.ghost(e.seq, sid); if (!g.ok) return;
+    if (g.cf) { const t = g.cf.design.stats; g.cf.lim = Math.max(0.05, Math.min(0.5, Math.max(t.max_cut, t.max_fill))); g.cf.sid = sid; }
+    ghostCache.set(key, g);
+  }
+  if (hoverSeq !== e.seq && PIN !== e.seq) return;
+  GH = {...g, ev: e}; designStats(); draw();
+}
+function drawGhost() {
+  if (GH) {
+    ctx.setLineDash([7, 5]); ctx.lineWidth = 2;
+    for (const s of GH.sections) {
+      const c = toLocal(s.coords);
+      ctx.beginPath(); c.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); ctx.closePath();
+      ctx.strokeStyle = s.id === (GH.ev.target || selId) ? '#d4b8ff' : 'rgba(180,140,255,.75)'; ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.font = '600 12px -apple-system'; ctx.textAlign = 'left'; ctx.fillStyle = '#d4b8ff';
+    ctx.fillText(`${PIN ? 'Pinned' : 'Ghost'} · #${GH.seq} at ${evTime(GH.ev)} · dashed = outlines then`, 14, innerHeight - 222);
+  }
+  if (brush && brush.length) {
+    ctx.strokeStyle = 'rgba(125,220,154,.45)'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 2 * (+$('brushR').value || 10) * view.s;
+    ctx.beginPath(); brush.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    if (brush.length === 1) ctx.lineTo(sx(brush[0][0]) + .1, sy(brush[0][1]));
+    ctx.stroke();
+  }
+  if (brushOn && brushAt && !brush) {
+    ctx.beginPath(); ctx.arc(sx(brushAt[0]), sy(brushAt[1]), (+$('brushR').value || 10) * view.s, 0, 7);
+    ctx.strokeStyle = '#7ddc9a'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+}
+function pin(e) {
+  if (PIN === e.seq) { unpin(); return; }
+  PIN = e.seq; ghost(e); renderTimeline();
+}
+function unpin() { PIN = null; GH = null; hoverSeq = null; $('tlMark').style.display = 'none'; renderTimeline(); designStats(); draw(); }
+function renderPin() {
+  const e = PIN && TL.events.find(v => v.seq === PIN);
+  for (const id of ['bMark', 'bRestSec', 'bRestJob', 'bTlClose']) $(id).style.display = e ? '' : 'none';
+  if (!e) { $('tlInfo').innerHTML = 'Hover a dot to see that state on the map. Click it to pin it. ⌘Z undoes.'; return; }
+  const sid = e.target || selId, lane = TL.lanes.find(l => l.id === sid);
+  $('bRestSec').style.display = lane ? '' : 'none';
+  $('bRestSec').textContent = lane ? `Restore ${lane.name} here` : '';
+  $('bRestSec').dataset.sid = sid || '';
+  $('bMark').textContent = e.bookmark ? '⚑ Rename' : '⚑ Bookmark';
+  $('tlInfo').innerHTML = `<b>#${e.seq}</b> ${evTime(e)} · ${esc(e.label)}${e.grey ? ' · <i>not in effect now</i>' : ''}`;
+}
+function ghostStats() {            // stats strip while a past state is shown: that state's numbers
+  const el = $('stats'), f = v => Math.round(v).toLocaleString();
+  const cell = (k, v, c) => `<div><span>${k}</span><b style="${c ? 'color:' + c : ''}">${v}</b></div>`;
+  const ds = GH.sections.filter(s => s.design);
+  const tot = k => ds.reduce((a, s) => a + s.design.stats[k], 0);
+  const one = GH.cf && GH.cf.design.stats, nm = GH.sections.find(s => s.id === GH.cf?.sid)?.name;
+  el.innerHTML = cell('At', `#${GH.seq}`, '#d4b8ff') + cell('Sections', GH.sections.length) +
+    (one ? cell(esc(nm) + ' cut', f(one.cut_m3) + ' m³', '#ff8a7a') + cell('Fill', f(one.fill_m3) + ' m³', '#7fb0ff') +
+           cell('Ratio', one.ratio ? one.ratio.toFixed(2) : '–') + cell('Max cut', one.max_cut.toFixed(3) + ' m') : '') +
+    (ds.length ? cell('Job cut', f(tot('cut_m3')) + ' m³', '#ff8a7a') + cell('Job fill', f(tot('fill_m3')) + ' m³', '#7fb0ff')
+               : cell('Designs', 'none'));
+}
+async function afterChange(r, msg) {
+  if (!r.ok) { flash(r.msg); renderDesign(); return; }
+  PIN = null; GH = null; hoverSeq = null; $('tlMark').style.display = 'none';
+  if (!setSecs(r)) return;
+  DZ = null; G = null;
+  if (msg) flash(msg);
+  await loadDesign(); if (showGrid) loadGrid();
+  if (W && $('wScope').value === 'sec') loadWater();
+}
+async function undo() { if (TL?.can_undo) afterChange(await pywebview.api.undo(), 'Undone (kept in history as a new event)'); }
+async function redo() { if (TL?.can_redo) afterChange(await pywebview.api.redo(), 'Redone'); }
+$('bUndo').onclick = undo; $('bRedo').onclick = redo;
+$('bTlClose').onclick = unpin;
+$('bRestJob').onclick = async () => { const q = PIN; afterChange(await pywebview.api.restore_job(q), `Whole job restored to #${q}. ⌘Z undoes it.`); };
+$('bRestSec').onclick = async () => { const q = PIN, sid = $('bRestSec').dataset.sid;
+  afterChange(await pywebview.api.restore_section(sid, q), `Restored to #${q}. Other sections unchanged.`); };
+$('bMark').onclick = () => { const e = TL.events.find(v => v.seq === PIN), m = $('tlMark');
+  m.value = e?.bookmark || ''; m.style.display = ''; m.focus(); };
+$('tlMark').onkeydown = async ev => {
+  if (ev.key === 'Escape') { $('tlMark').style.display = 'none'; return; }
+  if (ev.key !== 'Enter') return;
+  const q = PIN; $('tlMark').style.display = 'none';
+  const r = await pywebview.api.bookmark(q, $('tlMark').value);
+  if (r.ok) { PIN = q; setSecs(r); }
+  else flash(r.msg);
+};
+// Reset to natural: whole section, a drawn area, or a brushed stroke. Each is one event.
+async function resetArea(area) {
+  const s = sel(); if (!s) return;
+  afterChange(await pywebview.api.reset_natural(s.id, area),
+              area ? 'Area reset to natural. ⌘Z undoes.' : `${s.name} reset to natural. ⌘Z undoes.`);
+}
+function setBrush(on) {
+  brushOn = on; brush = null; brushAt = null; $('bResetBrush').classList.toggle('on', on);
+  cv.style.cursor = on ? 'none' : '';
+  $('mode').textContent = 'Drag to brush back to natural · Esc to stop'; $('mode').style.display = on ? 'block' : 'none'; draw();
+}
+$('bResetAll').onclick = () => { if (!sel()?.design) { flash('No design here yet: it is already natural'); return; } resetArea(null); };
+$('bResetBrush').onclick = () => { if (!sel()?.design) { flash('No design here yet: it is already natural'); return; }
+  if (drawPts) endDraw(); setBrush(!brushOn); };
+$('bResetPoly').onclick = () => {
+  if (!sel()?.design) { flash('No design here yet: it is already natural'); return; }
+  if (drawFor === 'reset') { endDraw(); return; }
+  setBrush(false); drawPts = []; drawFor = 'reset'; $('bResetPoly').classList.add('on'); cv.style.cursor = 'crosshair';
+  $('mode').textContent = 'Click the corners of the area to reset · double-click or Enter to finish · Esc cancels';
+  $('mode').style.display = 'block'; draw();
+};
+
+addEventListener('pywebviewready', async () => {
+  size();
+  const sel = document.getElementById('src');
+  for (const s of await pywebview.api.sources()) sel.add(new Option(s.label, s.id));
+  sel.onchange = () => load(sel.value);
+  load(sel.value);
+});
+</script>
+<script>
+// ---------- Drains (step 6c). Draw a line inlet → outlet; profile + cross section; every saved change is one event. ----------
+let DRS = [], drSel = null, DRV = null, drBusy = false, drQueued = null, drHoverCh = null, drVdrag = null, drPdrag = null, XS = null, xsBusy = false;
+const drOf = id => DRS.find(d => d.id === id);
+const clone = o => JSON.parse(JSON.stringify(o));
+const SHAPE_DEF = {ch: 0, type: 'trap', base: 1, bl: 3, br: 3, edge: 'field', width: 12,
+  bank_l: {on: false, h: 0.4, top: 1, batter: 3, gap: 1}, bank_r: {on: false, h: 0.4, top: 1, batter: 3, gap: 1}};
+
+async function loadDrains() {
+  const r = await pywebview.api.drains();
+  if (!r.ok) { flash(r.msg); return; }
+  DRS = r.drains;
+  if (drSel && !drOf(drSel)) drSel = null;
+  DRV = drSel ? clone(drOf(drSel)) : null;
+  renderDrains(); draw();
+}
+function drView() { return DRV && DRV.id === drSel ? DRV : null; }
+function renderDrains() {
+  $('drList').innerHTML = DRS.map(d => `<div class="drn ${d.id === drSel ? 'sel' : ''}" data-id="${d.id}"><b>${esc(d.name)}</b>` +
+    (d.error ? `<span class="err">${esc(d.error)}</span>` :
+     `<span>${d.report.length_m} m · cut ${d.report.cut_m3.toLocaleString()} / fill ${d.report.fill_m3.toLocaleString()} m³</span>`) + '</div>').join('');
+  for (const el of document.querySelectorAll('.drn')) el.onclick = () => selectDrain(el.dataset.id === drSel ? null : el.dataset.id);
+  const ex = $('exDrain'), keep = ex.value;
+  ex.innerHTML = '<option value="">— no drain —</option>' + DRS.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
+  ex.value = DRS.some(d => d.id === keep) ? keep : '';
+  const v = drView();
+  $('drDetail').classList.toggle('on', !!v);
+  $('prof').classList.toggle('on', !!(v && v.prof)); document.body.classList.toggle('prof', !!(v && v.prof));
+  if (!v) return;
+  const rec = v.rec, p = rec.profile;
+  if (document.activeElement !== $('drName')) $('drName').value = v.name;
+  for (const b of document.querySelectorAll('#drDetail [data-on]')) b.classList.toggle('on', (rec.on || 'design') === b.dataset.on);
+  for (const b of document.querySelectorAll('#drDetail [data-sp]')) b.classList.toggle('on', (rec.spoil || 'banks') === b.dataset.sp);
+  for (const el of document.querySelectorAll('#drDetail [data-p]'))
+    if (document.activeElement !== el) el.value = p[el.dataset.p] ?? '';
+  const pins = (p.pins || []).length;
+  $('drPins').innerHTML = pins ? `${pins} point${pins > 1 ? 's' : ''} held by hand` : 'Drag the profile to hold a point';
+  if (!document.activeElement?.closest?.('#drShapes')) renderShapes(rec.shapes);
+  const r = v.report, kv = (k, x) => `<span>${k}</span><div>${x}</div>`;
+  $('drKv').innerHTML = !r ? '' : kv('Length', `${r.length_m.toLocaleString()} m`) +
+    kv('Cut / fill', `<b>${r.cut_m3.toLocaleString()}</b> / ${r.fill_m3.toLocaleString()} m³`) +
+    kv(rec.spoil === 'balance' ? 'To section' : 'Spare spoil', `${r.spare_m3 >= 0 ? '' : '−'}${Math.abs(r.spare_m3).toLocaleString()} m³` +
+       (rec.spoil === 'balance' ? '' : r.spare_m3 < 0 ? ' <span class="hint">(banks need more)</span>' : '')) +
+    kv('Depth', `${r.depth_min.toFixed(2)} – ${r.depth_max.toFixed(2)} m`) +
+    kv('Grade', `${r.grade_min.toFixed(3)} – ${r.grade_max.toFixed(3)} %`) + kv('Fall', `${r.fall_m.toFixed(3)} m`) +
+    kv('Top width', `up to ${r.top_max} m`) +
+    kv('In section', v.sections.length ? v.sections.map(id => esc(SECS.find(s => s.id === id)?.name || id)).join(', ') : '<span>none</span>');
+}
+function num(v) { return v === '' || v === null || v === undefined ? null : +v; }
+function renderShapes(shapes) {
+  const L = drView()?.report?.length_m || 0;
+  $('drShapes').innerHTML = shapes.map((s, i) => {
+    const sh = {...SHAPE_DEF, ...s}, bk = (k, lab) => { const b = {...SHAPE_DEF[k], ...(sh[k] || {})};
+      return `<div class="bk"><span>${lab}</span><input type="checkbox" data-b="${k}.on" ${b.on ? 'checked' : ''} title="Bank on this side">` +
+        `<input type="number" step="0.05" data-b="${k}.h" value="${b.h}" title="Bank height m" ${b.on ? '' : 'disabled'}>` +
+        `<input type="number" step="0.5" data-b="${k}.top" value="${b.top}" title="Bank top width m" ${b.on ? '' : 'disabled'}>` +
+        `<input type="number" step="0.5" data-b="${k}.batter" value="${b.batter}" title="Bank batter 1:x" ${b.on ? '' : 'disabled'}></div>`; };
+    return `<div class="shp" data-i="${i}">${i ? '<span class="x" title="Remove this change of shape">✕</span>' : ''}
+      <div class="g3"><label>${i ? 'From ch' : 'From inlet'}</label>${i ? `<input type="number" step="10" data-k="ch" value="${sh.ch}" min="0" max="${L}">` : '<span></span>'}
+        <select data-k="type"><option value="v">V</option><option value="trap">Flat bottom</option><option value="box">Box</option></select></div>
+      <div class="g3"><label title="Base width m (flat bottom / box)">Base m</label><input type="number" step="0.1" min="0" data-k="base" value="${sh.base}" ${sh.type === 'v' ? 'disabled' : ''}><span></span></div>
+      <div class="g3"><label title="Batter each side, 1:x (x m across for 1 m up). Left / right facing downstream">Batter 1:</label>
+        <input type="number" step="0.5" min="0.1" data-k="bl" value="${sh.bl}" title="Left (${(100 / sh.bl).toFixed(0)} %)" ${sh.type === 'box' ? 'disabled' : ''}>
+        <input type="number" step="0.5" min="0.1" data-k="br" value="${sh.br}" title="Right (${(100 / sh.br).toFixed(0)} %)" ${sh.type === 'box' ? 'disabled' : ''}></div>
+      <div class="g3"><label title="Run the batter out to the ground, or stop at a set top width">Edge</label>
+        <select data-k="edge"><option value="field">Batter to field</option><option value="width">Set width</option></select>
+        <input type="number" step="0.5" min="0" data-k="width" value="${sh.width}" title="Top width m" ${sh.edge === 'width' ? '' : 'disabled'}></div>
+      <div class="bk" style="color:var(--dim)"><span>Banks</span><span></span><span>h m</span><span>top m</span><span>1:x</span></div>
+      ${bk('bank_l', 'Left')}${bk('bank_r', 'Right')}</div>`; }).join('');
+  shapes.forEach((s, i) => { const el = $('drShapes').children[i];
+    el.querySelector('[data-k=type]').value = s.type || 'trap'; el.querySelector('[data-k=edge]').value = s.edge || 'field'; });
+}
+function shapesFromUI() {
+  return [...$('drShapes').children].map((el, i) => {
+    const s = clone({...SHAPE_DEF, ...(drView().rec.shapes[i] || {})});
+    for (const inp of el.querySelectorAll('[data-k]')) s[inp.dataset.k] = inp.tagName === 'SELECT' ? inp.value : (num(inp.value) ?? s[inp.dataset.k]);
+    for (const inp of el.querySelectorAll('[data-b]')) { const [k, f] = inp.dataset.b.split('.');
+      s[k] = {...SHAPE_DEF[k], ...(s[k] || {})}; s[k][f] = inp.type === 'checkbox' ? inp.checked : (num(inp.value) ?? s[k][f]); }
+    if (i === 0) s.ch = 0;
+    return s;
+  });
+}
+function profileFromUI() {
+  const p = {...drView().rec.profile};
+  for (const el of document.querySelectorAll('#drDetail [data-p]')) p[el.dataset.p] = num(el.value);
+  return p;
+}
+// Preview (nothing saved) while typing; Enter / leaving the box saves one event.
+async function drChange(changes, commit = false, refit = null) {
+  const d = drView(); if (!d) return;
+  if (drBusy && !commit) { drQueued = changes; return; }
+  drBusy = true;
+  const t = performance.now();
+  const r = await pywebview.api.drain(d.id, changes, commit, refit);
+  drBusy = false;
+  if (!r.ok) { $('drState').className = 'bad'; $('drState').textContent = r.msg.replace(/^ValueError: /, ''); }
+  else if (drSel === d.id) {
+    DRV = r.view; DRV.ms = Math.round(performance.now() - t);
+    $('drState').className = r.view.stale ? 'stale' : '';
+    $('drState').textContent = commit ? `Saved (event ${r.events}) · ${DRV.ms} ms` : `Preview · ${DRV.ms} ms · Enter to save`;
+    if (commit) { const i = DRS.findIndex(x => x.id === d.id); if (i >= 0) DRS[i] = clone(r.view); if (TL_ON) loadTimeline(); }
+    XS = null; renderDrains(); draw(); drawProfile(); loadCross();
+  }
+  if (drQueued) { const q = drQueued; drQueued = null; drChange(q); }
+}
+function selectDrain(id) {
+  drSel = id; DRV = id ? clone(drOf(id)) : null; XS = null; drHoverCh = null;
+  if (id && selId) { selId = null; G = null; DZ = null; renderList(); }
+  $('drState').textContent = ''; renderDrains(); draw(); requestAnimationFrame(() => { drawProfile(); loadCross(); });
+}
+// panel events
+$('bDrawDrain').onclick = () => {
+  if (drawFor === 'drain') { endDraw(); return; }
+  setBrush(false); drawPts = []; drawFor = 'drain'; selId = null; G = null; renderList(); selectDrain(null);
+  $('bDrawDrain').classList.add('on'); cv.style.cursor = 'crosshair';
+  $('mode').textContent = 'Click from the inlet to the outlet · double-click or Enter to finish · Backspace undoes a point · Esc cancels';
+  $('mode').style.display = 'block'; draw();
+};
+$('drName').onkeydown = e => { if (e.key === 'Enter') { drChange({name: $('drName').value.trim() || drView().name}, true, false); $('drName').blur(); } };
+for (const b of document.querySelectorAll('#drDetail [data-on]')) b.onclick = () => drChange({on: b.dataset.on}, true);
+for (const b of document.querySelectorAll('#drDetail [data-sp]')) b.onclick = () => drChange({spoil: b.dataset.sp}, true, false);
+for (const el of document.querySelectorAll('#drDetail [data-p]')) {
+  el.oninput = () => drChange({profile: profileFromUI()});
+  el.onchange = () => drChange({profile: profileFromUI()}, true);
+}
+$('drShapes').oninput = e => { if (e.target.type !== 'checkbox') drChange({shapes: shapesFromUI()}); };
+$('drShapes').onchange = () => { const sh = shapesFromUI(); drView().rec.shapes = sh; renderShapes(sh); drChange({shapes: sh}, true); };
+$('drShapes').onclick = e => {
+  if (!e.target.classList.contains('x')) return;
+  const sh = shapesFromUI(); sh.splice(+e.target.closest('.shp').dataset.i, 1); drView().rec.shapes = sh; drChange({shapes: sh}, true);
+};
+$('drAddShape').onclick = () => {
+  const v = drView(), L = v.report.length_m, ch = Math.max(1, Math.min(L, num($('drShapeCh').value) ?? Math.round(drHoverCh ?? L / 2)));
+  const sh = shapesFromUI(), prev = [...sh].reverse().find(s => s.ch <= ch) || sh[0];
+  sh.push({...clone(prev), ch}); sh.sort((a, b) => a.ch - b.ch); v.rec.shapes = sh; drChange({shapes: sh}, true);
+};
+$('drFit').onclick = () => drChange({profile: {...profileFromUI(), pins: []}}, true, true);
+$('drCsv').onclick = async () => { const r = await pywebview.api.drain_csv(drSel); flash(r.ok ? `Saved ${r.rows} rows: ${r.path.split('/').slice(-2).join('/')}` : r.msg); };
+$('drDel').onclick = async () => { const n = drView().name, r = await pywebview.api.delete_drain(drSel);
+  if (!r.ok) { flash(r.msg); return; } drSel = null; DRS = r.drains; DRV = null; renderDrains(); draw(); if (TL_ON) loadTimeline();
+  flash(`Deleted ${n} (kept in history)`); };
+
+// ---------- Map ----------
+const ringPath = c => { ctx.beginPath(); c.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); };
+function drawDrains() {
+  if (!D || !DRS.length) return;
+  for (const d0 of DRS) {
+    const on = d0.id === drSel, d = on && drView() ? drView() : d0;
+    if (d.banks_xy) for (const b of d.banks_xy) { ringPath(b); ctx.closePath(); ctx.fillStyle = 'rgba(200,162,106,.55)'; ctx.fill(); }
+    if (d.cut_xy) { ringPath(d.cut_xy); ctx.closePath(); ctx.fillStyle = on ? 'rgba(205,52,44,.55)' : 'rgba(205,52,44,.35)'; ctx.fill(); }
+    const c = d.path_xy;
+    ringPath(c); ctx.lineWidth = on ? 3 : 2; ctx.strokeStyle = on ? '#f0c050' : '#4aa3ff'; ctx.lineJoin = 'round'; ctx.stroke();
+    const [a, b] = [c.at(-2), c.at(-1)];             // arrow at the outlet
+    const ang = Math.atan2(sy(b[1]) - sy(a[1]), sx(b[0]) - sx(a[0])), X = sx(b[0]), Y = sy(b[1]);
+    ctx.beginPath(); ctx.moveTo(X + 6 * Math.cos(ang), Y + 6 * Math.sin(ang));
+    ctx.lineTo(X - 9 * Math.cos(ang - .5), Y - 9 * Math.sin(ang - .5)); ctx.lineTo(X - 9 * Math.cos(ang + .5), Y - 9 * Math.sin(ang + .5));
+    ctx.closePath(); ctx.fillStyle = on ? '#f0c050' : '#4aa3ff'; ctx.fill();
+    const m = c[Math.floor((c.length - 1) / 2)], m2 = c[Math.floor((c.length - 1) / 2) + 1] || m;
+    ctx.font = '600 11px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+    const lx = sx((m[0] + m2[0]) / 2), ly = sy((m[1] + m2[1]) / 2) - 8;
+    ctx.strokeText(d.name, lx, ly); ctx.fillStyle = '#cfe6ff'; ctx.fillText(d.name, lx, ly);
+    if (on && !drawPts) {
+      c.forEach(([x, y], i) => { if (i) { const [x0, y0] = c[i - 1]; dot(sx((x + x0) / 2), sy((y + y0) / 2), 3.5, 'rgba(240,192,80,.55)'); } });
+      c.forEach(([x, y], i) => dot(sx(x), sy(y), i === 0 || i === c.length - 1 ? 6 : 5, i === 0 ? '#6fd08c' : '#f0c050'));
+      if (drHoverCh !== null) { const p = atCh(c, drHoverCh); if (p) dot(sx(p[0]), sy(p[1]), 5, '#fff'); }
+    }
+  }
+}
+function atCh(c, ch) {          // map point at chainage along a polyline
+  let acc = 0;
+  for (let i = 1; i < c.length; i++) {
+    const L = Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
+    if (acc + L >= ch) { const t = L ? (ch - acc) / L : 0; return [c[i - 1][0] + t * (c[i][0] - c[i - 1][0]), c[i - 1][1] + t * (c[i][1] - c[i - 1][1])]; }
+    acc += L;
+  }
+  return c.at(-1);
+}
+function chAt(c, x, y) {        // nearest chainage + screen distance
+  let acc = 0, best = {ch: 0, px: Infinity};
+  for (let i = 1; i < c.length; i++) {
+    const [x1, y1] = c[i - 1], [x2, y2] = c[i], dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, L = Math.sqrt(L2);
+    const t = L2 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / L2)) : 0;
+    const px = Math.hypot(x - x1 - t * dx, y - y1 - t * dy) * view.s;
+    if (px < best.px) best = {ch: acc + t * L, px};
+    acc += L;
+  }
+  return best;
+}
+function hitDrainVertex(mx, my) {
+  const d = drView(); if (!d) return null;
+  const c = d.path_xy;
+  for (let i = 0; i < c.length; i++) if (Math.hypot(sx(c[i][0]) - mx, sy(c[i][1]) - my) < 9) return {i, mid: false};
+  for (let i = 1; i < c.length; i++) if (Math.hypot(sx((c[i][0] + c[i - 1][0]) / 2) - mx, sy((c[i][1] + c[i - 1][1]) / 2) - my) < 8) return {i, mid: true};
+  return null;
+}
+function hitDrain(x, y) {
+  for (const d of [...DRS].reverse()) if (chAt(d.path_xy, x, y).px < 8) return d.id;
+  return null;
+}
+// capture listeners run before the section ones; they stop the event only when it's a drain's
+addEventListener('mousedown', e => {
+  if (e.target !== cv || drawPts || brushOn || placeExit || pfPick) return;
+  const h = hitDrainVertex(e.clientX, e.clientY);
+  if (!h) return;
+  e.stopImmediatePropagation(); downAt = null;
+  const c = drView().path_xy.map(p => [...p]);
+  if (e.altKey && !h.mid) {
+    if (c.length <= 2) { flash('A drain needs at least 2 points'); return; }
+    c.splice(h.i, 1); saveDrainPath(c); return;
+  }
+  if (h.mid) c.splice(h.i, 0, mapXY(e));
+  drVdrag = {i: h.i, c};
+}, true);
+addEventListener('mousemove', e => {
+  if (drVdrag) { e.stopImmediatePropagation(); drVdrag.c[drVdrag.i] = mapXY(e); drView().path_xy = drVdrag.c; drView().cut_xy = null; drView().banks_xy = []; draw(); return; }
+  const d = drView();
+  if (d && e.target === cv && !drawPts) {
+    const [x, y] = mapXY(e), h = chAt(d.path_xy, x, y);
+    const ch = h.px < 14 ? h.ch : null;
+    if (ch !== drHoverCh) { drHoverCh = ch; draw(); drawProfile(); if (ch !== null) loadCross(); }
+    if (hitDrainVertex(e.clientX, e.clientY)) cv.style.cursor = 'pointer';
+  }
+}, true);
+addEventListener('mouseup', e => {
+  if (drVdrag) { e.stopImmediatePropagation(); const c = drVdrag.c; drVdrag = null; downAt = null; saveDrainPath(c); return; }
+  // a plain click on a drain line selects it (sections are picked by clicking inside them)
+  const click = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4;
+  if (!click || e.target !== cv || drawPts || placeExit || pfPick || brushOn || !D) return;
+  const [x, y] = mapXY(e), id = hitDrain(x, y);
+  if (id) { e.stopImmediatePropagation(); downAt = null; if (id !== drSel) selectDrain(id); }
+  else if (drSel) selectDrain(null);
+}, true);
+function saveDrainPath(c) { drChange({path: toMGA(c)}, true); }
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape' && drSel && !drawPts) { e.stopImmediatePropagation(); selectDrain(null); }
+}, true);
+
+// finishing a drawn drain: an open line, 2 points or more
+const _finishDraw = finishDraw;
+finishDraw = async function () {
+  if (drawFor !== 'drain') return _finishDraw();
+  const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
+  if (pts.length < 2) { flash('A drain needs at least 2 points'); return; }
+  endDraw();
+  const r = await pywebview.api.add_drain(toMGA(pts), null);
+  if (!r.ok) { flash(r.msg); return; }
+  DRS = r.drains; selectDrain(r.result); if (TL_ON) loadTimeline();
+  flash('Drain added with a best-fit invert. Set its shape and limits on the right.');
+};
+const _endDraw = endDraw;
+endDraw = function () { $('bDrawDrain').classList.remove('on'); _endDraw(); };
+const _draw = draw;
+draw = function () { _draw(); if (D) { drawDrains(); if (drawFor === 'drain') drawSections(); } };
+const _setSecs = setSecs;
+setSecs = function (r) { const ok = _setSecs(r); if (ok && r.project) loadDrains(); else if (ok) { DRS = []; drSel = null; DRV = null; renderDrains(); } return ok; };
+const _select = select;
+select = async function (id) { if (id && drSel) selectDrain(null); return _select(id); };
+
+// The section's Drain design can fall into a drawn drain
+const _sfui = settingsFromUI;
+settingsFromUI = m => ({..._sfui(m), exit_drain: $('exDrain').value || null});
+$('exDrain').onchange = () => { placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
+for (const id of ['bExAuto', 'bExPlace']) { const f = $(id).onclick; $(id).onclick = () => { $('exDrain').value = ''; f(); }; }
+const _renderExits = renderExits;
+renderExits = function (d) {
+  _renderExits(d);
+  const dn = d && d.exit_drain;
+  if (d) $('exDrain').value = dn && DRS.some(x => x.id === dn) ? dn : '';
+  if (dn) { EXITS = null; $('bExAuto').classList.remove('on');
+    $('exList').innerHTML = `<div class="exRow"><b>↘</b><span class="hint">falls into ${esc(drOf(dn)?.name || dn)} (${d.exits.length} points along it)</span></div>`; }
+};
+
+// ---------- Profile (long section) + cross section ----------
+const pcv = $('pCv'), xcv = $('xCv');
+function fitCanvas(c) {
+  const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * r || c.height !== h * r) { c.width = w * r; c.height = h * r; }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h];
+}
+let PF = null;        // the profile's scales, for the mouse
+function drawProfile() {
+  const v = drView(); if (!v || !v.prof) return;
+  const [g, w, h] = fitCanvas(pcv), P = v.prof, n = P.ch.length, L = P.ch[n - 1] || 1;
+  const zs = [...P.ground, ...P.invert], zlo = Math.min(...zs) - 0.1, zhi = Math.max(...zs) + 0.1;
+  const pad = {l: 46, r: 8, t: 6, b: 16};
+  const X = c => pad.l + c / L * (w - pad.l - pad.r), Y = z => pad.t + (zhi - z) / (zhi - zlo) * (h - pad.t - pad.b);
+  PF = {X, Y, L, zlo, zhi, pad, w, h};
+  g.font = '10px -apple-system'; g.fillStyle = '#8b96a0'; g.strokeStyle = '#2c343b'; g.lineWidth = 1;
+  const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(s => (zhi - zlo) / s <= 5) || 10;
+  g.textAlign = 'right';
+  for (let z = Math.ceil(zlo / step) * step; z <= zhi; z += step) { g.beginPath(); g.moveTo(pad.l, Y(z)); g.lineTo(w - pad.r, Y(z)); g.stroke(); g.fillText(z.toFixed(2), pad.l - 4, Y(z) + 3); }
+  const cs = [10, 20, 50, 100, 200, 500, 1000].find(s => L / s <= 8) || 2000;
+  g.textAlign = 'center';
+  for (let c = 0; c <= L; c += cs) g.fillText(c, X(c), h - 4);
+  // cut between ground and invert
+  g.beginPath(); P.ch.forEach((c, i) => i ? g.lineTo(X(c), Y(P.ground[i])) : g.moveTo(X(c), Y(P.ground[i])));
+  for (let i = n - 1; i >= 0; i--) g.lineTo(X(P.ch[i]), Y(P.invert[i]));
+  g.closePath(); g.fillStyle = 'rgba(205,52,44,.28)'; g.fill();
+  const line = (arr, col, wd) => { g.beginPath(); P.ch.forEach((c, i) => i ? g.lineTo(X(c), Y(arr[i])) : g.moveTo(X(c), Y(arr[i]))); g.strokeStyle = col; g.lineWidth = wd; g.stroke(); };
+  line(P.ground, '#c8a26a', 1.5); line(P.invert, '#4aa3ff', 2);
+  const pr = v.rec.profile;
+  for (const [c, z] of pr.pins || []) { g.beginPath(); g.arc(X(c), Y(z), 4.5, 0, 7); g.fillStyle = '#f0c050'; g.fill(); g.strokeStyle = '#111'; g.stroke(); }
+  for (const [k, c] of [['inlet_z', 0], ['outlet_z', L]]) if (pr[k] !== null && pr[k] !== undefined && pr[k] !== '') {
+    g.fillStyle = '#f0c050'; g.fillRect(X(c) - 4, Y(+pr[k]) - 4, 8, 8); }
+  if (drPdrag) { g.beginPath(); g.arc(X(drPdrag.ch), Y(drPdrag.z), 5, 0, 7); g.fillStyle = '#fff'; g.fill(); }
+  $('pTitle').textContent = v.name;
+  const hc = drPdrag ? drPdrag.ch : drHoverCh;
+  if (hc !== null && hc !== undefined) {
+    g.strokeStyle = 'rgba(255,255,255,.5)'; g.beginPath(); g.moveTo(X(hc), pad.t); g.lineTo(X(hc), h - pad.b); g.stroke();
+    const i = Math.min(n - 1, Math.max(0, P.ch.findIndex(c => c >= hc))), gz = P.ground[i], iz = drPdrag ? drPdrag.z : P.invert[i];
+    const j = Math.min(i + 1, n - 1), gr = j > i ? (P.invert[i] - P.invert[j]) / (P.ch[j] - P.ch[i]) * 100 : 0;
+    $('pInfo').innerHTML = `ch <b>${hc.toFixed(1)}</b> · ground ${gz.toFixed(3)} · invert <b>${iz.toFixed(3)}</b> · depth <b>${(gz - iz).toFixed(2)}</b> m · grade ${gr.toFixed(3)} %`;
+  } else $('pInfo').textContent = `${v.report.length_m} m · fall ${v.report.fall_m.toFixed(3)} m · ${v.report.grade_min.toFixed(3)}–${v.report.grade_max.toFixed(3)} %`;
+}
+function invertAt(ch) { const P = drView().prof, i = P.ch.findIndex(c => c >= ch);
+  if (i <= 0) return P.invert[0]; const t = (ch - P.ch[i - 1]) / (P.ch[i] - P.ch[i - 1] || 1); return P.invert[i - 1] + t * (P.invert[i] - P.invert[i - 1]); }
+const pMouse = e => { const r = pcv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  return {ch: Math.max(0, Math.min(PF.L, (x - PF.pad.l) / (PF.w - PF.pad.l - PF.pad.r) * PF.L)),
+          z: PF.zhi - (y - PF.pad.t) / (PF.h - PF.pad.t - PF.pad.b) * (PF.zhi - PF.zlo), x, y}; };
+pcv.addEventListener('mousedown', e => {
+  if (!PF || !drView()) return;
+  const m = pMouse(e), pr = drView().rec.profile, pins = [...(pr.pins || [])];
+  const near = pins.findIndex(([c, z]) => Math.hypot(PF.X(c) - m.x, PF.Y(z) - m.y) < 8);
+  if (e.altKey) { if (near >= 0) { pins.splice(near, 1); drChange({profile: {...profileFromUI(), pins}}, true); } return; }
+  if (near < 0 && Math.abs(PF.Y(invertAt(m.ch)) - m.y) > 10) return;
+  drPdrag = {ch: near >= 0 ? pins[near][0] : m.ch, z: near >= 0 ? pins[near][1] : invertAt(m.ch), drop: near};
+  drawProfile();
+});
+pcv.addEventListener('mousemove', e => {
+  if (!PF || !drView()) return;
+  const m = pMouse(e);
+  if (drPdrag) { drPdrag.z = m.z; drawProfile(); return; }
+  drHoverCh = m.ch; drawProfile(); draw(); loadCross();
+  const pins = drView().rec.profile.pins || [];
+  pcv.style.cursor = pins.some(([c, z]) => Math.hypot(PF.X(c) - m.x, PF.Y(z) - m.y) < 8) || Math.abs(PF.Y(invertAt(m.ch)) - m.y) < 10 ? 'ns-resize' : '';
+});
+pcv.addEventListener('mouseleave', () => { if (!drPdrag) { drHoverCh = null; drawProfile(); draw(); } });
+addEventListener('mouseup', () => {
+  if (!drPdrag) return;
+  const p = drPdrag; drPdrag = null;
+  const pins = [...(drView().rec.profile.pins || [])];
+  if (p.drop >= 0) pins.splice(p.drop, 1);
+  pins.push([+p.ch.toFixed(2), +p.z.toFixed(3)]); pins.sort((a, b) => a[0] - b[0]);
+  drChange({profile: {...profileFromUI(), pins}}, true, true);
+});
+async function loadCross() {
+  const v = drView(); if (!v || !v.prof) return;
+  const ch = drHoverCh ?? v.report.length_m / 2;
+  if (XS && Math.abs(XS.ch - ch) < (v.rec.profile.step || 2) / 2) { drawCross(); return; }
+  if (xsBusy) return;
+  xsBusy = true;
+  const r = await pywebview.api.drain_cross(v.id, ch, null);
+  xsBusy = false;
+  if (r.ok && drSel === v.id) { XS = r; drawCross(); }
+}
+function drawCross() {
+  const [g, w, h] = fitCanvas(xcv); if (!XS) return;
+  const {o, ground, design} = XS, zs = [...ground, ...design];
+  const zlo = Math.min(...zs) - 0.1, zhi = Math.max(...zs) + 0.1, olo = o[0], ohi = o.at(-1);
+  // left (facing downstream) on the left: offset + is left, so x runs from +o to −o
+  const X = v => 6 + (ohi - v) / (ohi - olo) * (w - 12), Y = z => 6 + (zhi - z) / (zhi - zlo) * (h - 20);
+  g.beginPath(); o.forEach((v, i) => i ? g.lineTo(X(v), Y(ground[i])) : g.moveTo(X(v), Y(ground[i])));
+  for (let i = o.length - 1; i >= 0; i--) g.lineTo(X(o[i]), Y(design[i]));
+  g.closePath(); g.fillStyle = 'rgba(205,52,44,.30)'; g.fill();
+  const line = (a, c, wd) => { g.beginPath(); o.forEach((v, i) => i ? g.lineTo(X(v), Y(a[i])) : g.moveTo(X(v), Y(a[i]))); g.strokeStyle = c; g.lineWidth = wd; g.stroke(); };
+  line(ground, '#c8a26a', 1.5); line(design, '#e6e9ec', 2);
+  g.fillStyle = '#8b96a0'; g.font = '10px -apple-system'; g.textAlign = 'left'; g.fillText('L', 6, h - 3); g.textAlign = 'right'; g.fillText('R', w - 6, h - 3);
+  g.textAlign = 'center'; g.fillText(`${(ohi - olo).toFixed(0)} m across · ×${(((h - 20) / (zhi - zlo)) / ((w - 12) / (ohi - olo))).toFixed(0)} vertical`, w / 2, h - 3);
+  $('xTitle').textContent = `at ch ${XS.ch.toFixed(0)} m`;
+  $('xInfo').innerHTML = `invert ${XS.invert.toFixed(3)} · cut <b>${XS.cut_m2}</b> m² · fill ${XS.fill_m2} m²`;
+}
+addEventListener('resize', () => { drawProfile(); drawCross(); });
+
+// ---------- Step 7: section workflow (lock + join, features, paddock totals) ----------
+LP_IDS.hinge_tol = 'lHinge'; LP_IDS.fixed_tol = 'lFixed'; LP_DEF.hinge_tol = null; LP_DEF.fixed_tol = null;
+let FTS = [], ftType = null, TOT = null;
+const FT = {nogo: ['No-go', '#ff6b5a'], cutonly: ['Cut only', '#ffa94d'], borrow: ['Borrow', '#c08a50'], fixed: ['Fixed', '#5fd3e0']};
+const fx = n => Math.round(n).toLocaleString();
+
+const _setSecs7 = setSecs;
+setSecs = function (r) {
+  const ok = _setSecs7(r);
+  if (ok) { TOT = r.totals || null; renderTotals(); renderLock(); if (r.project) loadFeatures(); else { FTS = []; renderFeatures(); } }
+  return ok;
+};
+const _renderList7 = renderList;
+renderList = function () {
+  _renderList7();
+  for (const el of document.querySelectorAll('.sec')) {
+    const s = SECS.find(x => x.id === el.dataset.id); if (!s) continue;
+    if (s.locked) el.querySelector('b').insertAdjacentHTML('afterbegin', '<span class="lk">🔒 locked</span>');
+    if (s.hinge_stale) el.querySelector('span:last-child').insertAdjacentHTML('beforeend', ' · <span class="js">join out of date</span>');
+  }
+  renderLock();
+};
+function renderTotals() {
+  const el = $('padTot'), t = TOT;
+  if (!t || !t.sections.length) { el.style.display = 'none'; return; }
+  const kv = (k, v) => `<span>${k}</span><div>${v}</div>`;
+  const bal = t.bring_in_m3 > 0 ? `<span style="color:#7fb0ff">bring in ${fx(t.bring_in_m3)} m³</span>`
+    : t.take_away_m3 > 0 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : 'in balance';
+  el.innerHTML = `<div class="t">Paddock · ${t.sections.length} section${t.sections.length > 1 ? 's' : ''} designed` +
+      (t.locked ? ` · ${t.locked} locked` : '') + '</div>' +
+    kv('Area', `${t.ha} ha`) + kv('Cut / fill', `<b style="color:#ff8a7a">${fx(t.cut_m3)}</b> / <b style="color:#7fb0ff">${fx(t.fill_m3)}</b> m³`) +
+    kv('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + kv('Per ha', `${fx(t.m3_ha)} m³`) + kv('Balance', bal) +
+    (t.borrow_m3 ? kv('Borrow', `${fx(t.borrow_m3)} m³`) : '') +
+    (t.import_m3 ? kv('Import set', `${t.import_m3 > 0 ? '+' : ''}${fx(t.import_m3)} m³`) : '') +
+    (t.no_design.length ? kv('No design', esc(t.no_design.join(', '))) : '');
+  el.style.display = 'grid';
+}
+function renderLock() {
+  const s = sel(); if (!s) return;
+  const locked = !!s.locked;
+  $('bLock').textContent = locked ? '🔓 Unlock' : '🔒 Lock';
+  $('bLock').classList.toggle('on', locked);
+  $('lockHint').textContent = locked ? 'Its design is held. Neighbours join on to it.'
+    : s.design && !s.design.stale ? 'Lock it when you are happy, then design the next one.' : 'Save a design first, then lock it.';
+  $('design').classList.toggle('locked', locked);
+  $('bDel').disabled = locked;
+}
+$('bLock').onclick = async () => {
+  const s = sel(); if (!s) return;
+  const r = await pywebview.api.lock(s.id, !s.locked);
+  if (setSecs(r)) { flash(s.locked ? `Unlocked ${s.name}` : `Locked ${s.name}. Sections next to it now join on to it.`); loadDesign(); }
+};
+const _renderDesign7 = renderDesign;
+renderDesign = function () {
+  _renderDesign7();
+  const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design), el = $('dWork');
+  if (!s || !d) { el.innerHTML = ''; return; }
+  if (s.locked) { $('dState').textContent = 'Locked. Unlock to change it.'; $('dState').className = ''; }
+  const w = d.work || {}, out = [];
+  for (const h of w.hinge || [])
+    out.push(`Joined to <b>${esc(h.name)}</b>: ${h.cells} cells, within ${h.gap_max.toFixed(3)} m`);
+  if (s.hinge_stale && !(DZ && !DZ.saved)) out.push('<span class="bad">A section it joins to was unlocked or changed: re-solve to join again.</span>');
+  for (const f of w.features || []) out.push(`${f.name.startsWith(FT[f.type][0]) ? '' : FT[f.type][0] + ' '}<b>${esc(f.name)}</b>: ${f.cells} cells`);
+  if (w.borrow_m3) out.push(`Borrow dug: <b>${fx(w.borrow_m3)} m³</b>`);
+  for (const n of d.notes || []) out.push(`<span class="bad">${esc(n)}</span>`);
+  el.innerHTML = out.join('<br>');
+};
+
+async function loadFeatures() {
+  const r = await pywebview.api.features();
+  if (!r.ok) { flash(r.msg); return; }
+  FTS = r.features; renderFeatures(); draw();
+}
+function renderFeatures() {
+  $('ftList').innerHTML = FTS.map(f => `<div class="ftr" data-id="${f.id}" style="border-left-color:${FT[f.type][1]}"><b>${esc(f.name)}</b>` +
+    (f.type === 'borrow' ? `<input type="number" data-k="depth" step="0.1" min="0" placeholder="1.0" title="How deep it may be dug, m" value="${f.depth ?? ''}"><span class="hint">m deep</span>` : '') +
+    (f.type === 'fixed' ? `<input type="number" data-k="z" step="0.01" placeholder="natural" title="Hold at this height (m). Blank = natural" value="${f.z ?? ''}"><span class="hint">m</span>` : '') +
+    `<button data-del title="Delete (an event: undo brings it back)">✕</button></div>`).join('');
+  for (const row of document.querySelectorAll('.ftr')) {
+    const id = row.dataset.id;
+    row.querySelector('[data-del]').onclick = () => ftDo(pywebview.api.delete_feature(id), 'Deleted. Re-solve the sections it touched.');
+    for (const inp of row.querySelectorAll('input')) inp.onchange = () =>
+      ftDo(pywebview.api.set_feature(id, {[inp.dataset.k]: inp.value === '' ? null : +inp.value}), 'Saved. Re-solve the sections it touches.');
+  }
+  for (const b of document.querySelectorAll('#feats [data-ft]')) b.classList.toggle('on', drawFor === 'feature' && ftType === b.dataset.ft);
+}
+async function ftDo(p, msg) {
+  const r = await p;
+  if (!r.ok) { flash(r.msg); return; }
+  FTS = r.features; renderFeatures(); draw(); if (TL_ON) loadTimeline(); flash(msg);
+}
+for (const b of document.querySelectorAll('#feats [data-ft]')) b.onclick = () => {
+  const t = b.dataset.ft;
+  if (drawFor === 'feature' && ftType === t) { endDraw(); return; }
+  if (drawPts) endDraw();
+  setBrush(false); drawPts = []; drawFor = 'feature'; ftType = t; cv.style.cursor = 'crosshair';
+  $('mode').textContent = t === 'fixed'
+    ? 'Fixed: click one point, or points along a line · Enter or double-click to finish · Esc cancels'
+    : `${FT[t][0]}: click corners · double-click or Enter to finish · Backspace undoes a corner · Esc cancels`;
+  $('mode').style.display = 'block'; renderFeatures(); draw();
+};
+const _finishDraw7 = finishDraw;
+finishDraw = async function () {
+  if (drawFor !== 'feature') return _finishDraw7();
+  const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]), t = ftType;
+  if (t !== 'fixed' && pts.length < 3) { flash('An area needs at least 3 corners'); return; }
+  if (!pts.length) { flash('Click a point first'); return; }
+  endDraw();
+  const rec = {type: t, coords: toMGA(pts), shape: t === 'fixed' ? 'line' : 'area'};
+  ftDo(pywebview.api.add_feature(rec), `${FT[t][0]} added. Re-solve a Variable or Drain design to use it.`);
+};
+const _endDraw7 = endDraw;
+endDraw = function () { const f = drawFor === 'feature'; _endDraw7(); if (f) { ftType = null; renderFeatures(); } };
+function drawFeatures() {
+  for (const f of FTS) {
+    const c = f.xy, col = FT[f.type][1];
+    ctx.beginPath(); c.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    if (f.shape !== 'line') {
+      ctx.closePath(); ctx.fillStyle = col + '33'; ctx.fill();
+      ctx.setLineDash([5, 3]); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+    } else {
+      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.stroke();
+      c.forEach(([x, y]) => dot(sx(x), sy(y), 4, col));
+    }
+    const cx = c.reduce((a, p) => a + p[0], 0) / c.length, cy = c.reduce((a, p) => a + p[1], 0) / c.length;
+    ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+    ctx.strokeText(f.name, sx(cx), sy(cy) - 8); ctx.fillStyle = col; ctx.fillText(f.name, sx(cx), sy(cy) - 8);
+  }
+  if (drawFor === 'feature' && drawPts && drawPts.length) {
+    const col = FT[ftType][1];
+    ctx.beginPath(); drawPts.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    if (drawPts.mouse) ctx.lineTo(sx(drawPts.mouse[0]), sy(drawPts.mouse[1]));
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    drawPts.forEach(([x, y]) => dot(sx(x), sy(y), 4.5, col));
+  }
+}
+function drawLocks() {                    // locked sections: a thicker gold outline
+  for (const s of SECS) if (s.locked) {
+    const c = edges(s);
+    ctx.beginPath(); c.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); ctx.closePath();
+    ctx.strokeStyle = 'rgba(240,192,80,.9)'; ctx.lineWidth = 4; ctx.setLineDash([2, 3]); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+const _draw7 = draw;
+draw = function () { _draw7(); if (D) { drawLocks(); drawFeatures(); } };
+for (const id of ['lHinge', 'lFixed']) $(id).onchange = () =>
+  loadDesign(settingsFromUI(isLP(DZ?.design.method) ? DZ.design.method : 'lp'), true);
+</script>
+</body>
+</html>

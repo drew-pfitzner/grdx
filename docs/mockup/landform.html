@@ -1,0 +1,350 @@
+<title>Landform mockup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design tool for one farmer, calm and exact
+   IDEA a grader's survey screen: the paddock is the page, everything else is a thin instrument rim
+   PICTURE the WPN surface itself, cut/fill on hill-shade, water running to the exits
+   COLOUR charcoal chrome; red cut, blue fill, cyan water, soil ramp for natural height
+   TYPE Red Hat Display for numbers + Red Hat Text
+   LAYOUT laptop: map fills, 300px settings right, stats strip + timeline at the foot; phone: map, stats, settings, timeline stacked */
+:root{color-scheme:dark;--bg:#111518;--panel:#181d21;--line:#2a3238;--ink:#e8ecee;--dim:#9aa6ad;--cut:#e0543a;--fill:#4d8bea;--water:#5cc8ff;--acc:#f0c050}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+.app{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto auto}
+header{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:8px max(14px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font:700 18px "Red Hat Display",sans-serif;margin:0;letter-spacing:-.01em}
+header .job{color:var(--dim)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{background:none;border:0;padding:6px 11px;cursor:pointer;color:var(--dim);min-height:32px}
+.seg button[aria-pressed=true]{background:#2a3238;color:var(--ink)}
+.seg button:hover{color:var(--ink)}
+.chk{display:inline-flex;gap:5px;align-items:center;color:var(--dim);cursor:pointer;user-select:none}
+.chk input{accent-color:var(--water)}
+.spacer{flex:1}
+.mapwrap{position:relative;overflow:hidden;background:#0c0f11;touch-action:none}
+.mapwrap canvas{position:absolute;inset:0;width:100%;height:100%}
+#swipe{position:absolute;top:0;bottom:0;width:2px;background:#fff;cursor:ew-resize;display:none}
+#swipe::after{content:"";position:absolute;top:50%;left:-13px;width:28px;height:28px;margin-top:-14px;border-radius:50%;background:#fff;box-shadow:0 1px 6px #0008}
+.tag{position:absolute;top:10px;padding:3px 8px;border-radius:5px;background:#000a;font-size:12px;display:none}
+#tip{position:absolute;pointer-events:none;background:#0d1114ee;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:13px;display:none;white-space:nowrap}
+#tip b{font-weight:600}
+.legend{position:absolute;left:12px;bottom:12px;background:#0d1114d9;border-radius:7px;padding:8px 10px;font-size:12px;color:var(--dim)}
+.ramp{width:180px;height:8px;border-radius:4px;margin:4px 0 2px}
+.ramp-l{display:flex;justify-content:space-between}
+.mapbtns{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px}
+.mapbtns button{background:#0d1114d9;border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;min-height:34px}
+.mapbtns button:hover{border-color:var(--dim)}
+#exag{display:none;position:absolute;left:12px;top:12px;background:#0d1114d9;border-radius:7px;padding:8px 10px;font-size:12px;color:var(--dim)}
+aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:14px 16px;grid-row:2/3}
+aside h2{font:700 16px "Red Hat Display",sans-serif;margin:0 0 2px}
+aside .sub{color:var(--dim);font-size:13px;margin-bottom:12px}
+.grp{border-top:1px solid var(--line);padding:12px 0 4px}
+.grp h3{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--dim)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 74px;gap:4px 10px;align-items:center;margin-bottom:10px}
+.row label{font-size:13px}
+.row input[type=number]{width:74px;background:#0f1316;border:1px solid var(--line);border-radius:6px;padding:4px 6px;text-align:right;font-size:14px}
+.row input[type=range]{grid-column:1/3;width:100%;accent-color:var(--acc);height:20px}
+.row.off{opacity:.45}
+.methods{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.methods button{background:#0f1316;border:1px solid var(--line);border-radius:7px;padding:7px;cursor:pointer;text-align:left;font-size:13px;min-height:40px}
+.methods button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.solve{font-size:12px;color:var(--dim);min-height:18px}
+.solve.busy{color:var(--acc)}
+.stats{grid-column:1/3;display:flex;gap:0;border-top:1px solid var(--line);background:var(--panel);overflow-x:auto}
+.stat{padding:7px 16px;border-right:1px solid var(--line);white-space:nowrap}
+.stat .k{font-size:12px;color:var(--dim)}
+.stat .v{font:600 17px "Red Hat Display",sans-serif;font-variant-numeric:tabular-nums}
+.v.cut{color:var(--cut)}.v.fill{color:var(--fill)}.v.ok{color:#6fd28a}.v.warn{color:var(--acc)}
+.tl{grid-column:1/3;border-top:1px solid var(--line);padding:6px 14px 8px;padding-bottom:max(8px,env(safe-area-inset-bottom,0px));position:relative}
+.tlhead{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim);margin-bottom:4px;flex-wrap:wrap}
+.tlhead button{background:#0f1316;border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;min-height:30px}
+.tlhead button:hover{border-color:var(--dim);color:var(--ink)}
+.lanes{position:relative}
+.lane{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;height:24px}
+.lane span{font-size:12px;color:var(--dim)}
+.track{position:relative;height:100%;border-bottom:1px dashed #252c31}
+.dot{position:absolute;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;border:2px solid var(--bg);cursor:pointer;padding:0}
+.dot.fut{opacity:.35}
+.dot.cur{box-shadow:0 0 0 2px var(--acc)}
+.dot.bm::after{content:"";position:absolute;left:3px;top:-11px;border:3px solid transparent;border-bottom:5px solid var(--acc)}
+#tltip{position:absolute;bottom:100%;background:#0d1114f2;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:13px;display:none;white-space:nowrap;z-index:3}
+.note{font-size:12px;color:var(--dim)}
+@media(max-width:760px){
+body{overflow:auto}
+.app{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 62vh auto auto auto}
+header{grid-column:1}
+aside{grid-row:auto;border-left:0;border-top:1px solid var(--line)}
+.stats,.tl{grid-column:1}
+.stats{order:0}
+.lane{grid-template-columns:72px minmax(0,1fr)}
+}
+</style>
+
+<div class="app">
+<header>
+  <h1>Landform</h1><span class="job">WPN · Wattle Park North · <span id="ptcount"></span> survey points</span>
+  <span class="spacer"></span>
+  <div class="seg" role="group" aria-label="Colour by">
+    <button data-col="cf" aria-pressed="true">Cut / fill</button><button data-col="h" aria-pressed="false">Height</button>
+  </div>
+  <div class="seg" role="group" aria-label="Surface">
+    <button data-surf="n" aria-pressed="false">Natural</button><button data-surf="d" aria-pressed="true">Design</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="lShade" checked>Shade</label>
+  <label class="chk"><input type="checkbox" id="lCont" checked>Contours</label>
+  <label class="chk"><input type="checkbox" id="lFlow" checked>Flow</label>
+  <label class="chk"><input type="checkbox" id="lPond" checked>Ponding</label>
+</header>
+
+<div class="mapwrap" id="mapwrap">
+  <canvas id="map" aria-label="Map of the WPN survey surface"></canvas>
+  <div id="swipe" aria-hidden="true"></div>
+  <div class="tag" id="tagL" style="left:10px">Natural</div><div class="tag" id="tagR" style="right:120px">Design</div>
+  <div id="tip"></div>
+  <div id="exag"><label for="vx">Vertical ×<b id="vxv">40</b></label><br><input type="range" id="vx" min="5" max="120" value="40" style="width:160px;accent-color:var(--acc)"><br>Drag to turn and tilt</div>
+  <div class="legend" id="legend"></div>
+  <div class="mapbtns">
+    <button id="bSwipe" aria-pressed="false">Before / after</button>
+    <button id="b3d" aria-pressed="false">3D</button>
+    <button id="bFit">Fit sections</button>
+    <button id="bAll">Whole survey</button>
+  </div>
+</div>
+
+<aside>
+  <h2 id="secName">Section A</h2>
+  <div class="sub" id="secSub"></div>
+  <div class="methods" role="group" aria-label="Design method">
+    <button aria-pressed="false">Plane, set slopes</button><button aria-pressed="false">Best-fit plane</button>
+    <button aria-pressed="true">Variable slope</button><button aria-pressed="false">Drain to exit</button>
+  </div>
+  <div class="solve" id="solve">Solved · 5 m grid</div>
+  <div class="grp"><h3>Balance</h3>
+    <div class="row"><label for="ratio">Cut / fill ratio</label><input type="number" id="ratioN" step="0.05" min="1" max="2" aria-label="Cut / fill ratio value"><input type="range" id="ratio" min="1" max="2" step="0.05" aria-label="Cut / fill ratio"></div>
+    <div class="row"><label for="maxcut">Max cut (m)</label><input type="number" id="maxcutN" step="0.01" min="0.1" max="0.6" aria-label="Max cut value"><input type="range" id="maxcut" min="0.1" max="0.6" step="0.01" aria-label="Max cut"></div>
+    <div class="row"><label for="imp">Import (+) / export (−) m³</label><input type="number" id="impN" step="50" min="-2000" max="2000" aria-label="Import or export value"><input type="range" id="imp" min="-2000" max="2000" step="50" aria-label="Import or export"></div>
+  </div>
+  <div class="grp"><h3>Slopes</h3>
+    <div class="row off"><label for="s1">Main grade min %</label><input type="number" id="s1" value="0.02" aria-label="Main grade min"><input type="range" min="0" max="0.5" step="0.01" value="0.02" aria-label="Main grade min slider"></div>
+    <div class="row off"><label for="s2">Main grade max %</label><input type="number" id="s2" value="20" aria-label="Main grade max"><input type="range" min="0" max="20" step="0.1" value="20" aria-label="Main grade max slider"></div>
+    <div class="row off"><label for="s3">Smoothing (m / %)</label><input type="number" id="s3" value="50" aria-label="Smoothing"><input type="range" min="0" max="200" step="5" value="50" aria-label="Smoothing slider"></div>
+    <p class="note">Ratio, max cut and import re-balance this mockup live. Slopes and smoothing are wired in step 5.</p>
+  </div>
+  <div class="grp"><h3>Sections</h3><div class="methods" id="secBtns"></div></div>
+</aside>
+
+<div class="stats" id="stats"></div>
+
+<div class="tl" id="tl">
+  <div class="tlhead"><b style="color:var(--ink)">Timeline</b><span id="tlnow"></span><span class="spacer"></span>
+    <button id="bUndo" aria-label="Undo">⌘Z Undo</button><button id="bRedo" aria-label="Redo">⇧⌘Z Redo</button>
+    <button id="bRestoreSec">Restore section to here</button><button id="bRestoreAll">Restore whole job</button><button id="bReset">Reset to natural</button></div>
+  <div class="lanes" id="lanes"></div>
+  <div id="tltip"></div>
+  <p class="note" style="margin:4px 0 0">Mockup for step 1b. Real WPN survey and EziGrade's own test design; the timeline holds sample events.</p>
+</div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const st={col:'cf',surf:'d',shade:true,cont:true,flow:true,pond:true,swipe:false,swX:.5,three:false,yaw:-.6,pitch:.9,vx:40,sec:0,view:null};
+let G,N,D,NAT,PN,PD,MASK,CELL,NX,NY,secCells,base;
+const SET={};                       // per-section settings
+const EV=[];let cur=-1;             // event log
+const cv=$('map'),ctx=cv.getContext('2d');
+const b64=s=>{const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new Uint16Array(u.buffer)};
+const lerp=(a,b,t)=>a+(b-a)*t;
+function ramp(stops,t){t=Math.max(0,Math.min(1,t));const n=stops.length-1,i=Math.min(n-1,Math.floor(t*n)),f=t*n-i,a=stops[i],b=stops[i+1];return[lerp(a[0],b[0],f),lerp(a[1],b[1],f),lerp(a[2],b[2],f)]}
+const CF=[[150,30,18],[224,84,58],[242,190,170],[236,232,226],[170,198,240],[77,139,234],[24,62,150]];
+const HT=[[28,58,74],[52,100,88],[120,140,84],[190,160,92],[226,206,150],[246,238,214]];
+const fmt=n=>Math.round(n).toLocaleString('en-AU');
+
+fetch('wpn.json').then(r=>r.json()).then(init);
+
+function inPoly(x,y,P){let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const[a,b]=P[i],[e,f]=P[j];if((b>y)!=(f>y)&&x<(e-a)*(y-b)/(f-b)+a)c=!c}return c}
+
+function init(g){
+  G=g;CELL=g.cell;NX=g.nx;NY=g.ny;$('ptcount').textContent=fmt(g.points);
+  const n=b64(g.nat),d=b64(g.des);NAT=new Float32Array(NX*NY);base=new Float32Array(NX*NY);MASK=new Uint8Array(NX*NY);
+  for(let i=0;i<n.length;i++){if(n[i]!==65535){MASK[i]=1;NAT[i]=g.zmin+n[i]/1000;base[i]=g.zmin+d[i]/1000-NAT[i]}}
+  PN=b64(g.pond_n);PD=b64(g.pond_d);D=new Float32Array(NAT);
+  secCells=g.sections.map(s=>{const out=[];for(let r=0;r<NY;r++)for(let c=0;c<NX;c++){const i=r*NX+c;if(MASK[i]&&inPoly((c+.5)*CELL,(r+.5)*CELL,s.poly))out.push(i)}return out});
+  g.sections.forEach((s,k)=>{SET[k]={ratio:1.4,maxcut:.3,imp:0}});
+  $('secBtns').innerHTML=g.sections.map((s,k)=>`<button data-sec="${k}" aria-pressed="${k===0}">${s.name}</button>`).join('');
+  // sample history: the real starting state plus a few edits, so the strip is alive
+  const t0=[[0,'New Section A',null],[0,'Solve, variable slope',{ratio:1.4,maxcut:.3,imp:0}],[1,'New Section B',null],[1,'Solve',{ratio:1.4,maxcut:.3,imp:0}],
+    [0,'Ratio 1.4 → 1.3',{ratio:1.3,maxcut:.3,imp:0}],[2,'New Section C',null],[2,'Solve',{ratio:1.4,maxcut:.3,imp:0}],[0,'Max cut 0.30 → 0.35',{ratio:1.3,maxcut:.35,imp:0}],
+    [3,'New Drain 1',null],[0,'Ratio back to 1.4',{ratio:1.4,maxcut:.3,imp:0}]];
+  let h=8,m=5;
+  t0.forEach(([s,what,set],i)=>{m+=7+(i%3)*4;if(m>59){h++;m-=60}EV.push({lane:s,what,set,time:`${h}:${String(m).padStart(2,'0')}`,bm:i===7?'Before deeper cut':null})});
+  g.sections.forEach((s,k)=>solve(k));
+  cur=EV.length-1;
+  bind();fitTo('sec');selectSec(0);drawLanes();resize();
+}
+
+// ——— the mock "solver": shift the section's cut/fill so cut:fill hits the ratio, then cap max cut
+function solve(k){
+  const s=SET[k],cells=secCells[k],A=CELL*CELL;
+  const vol=o=>{let c=0,f=0;for(const i of cells){let v=base[i]+o;if(v<-s.maxcut)v=-s.maxcut;if(v<0)c-=v;else f+=v}return[c*A,f*A]};
+  let lo=-.5,hi=.5;
+  for(let it=0;it<40;it++){const o=(lo+hi)/2,[c,f]=vol(o);if(c-(f+s.imp)*s.ratio>0)lo=o;else hi=o} // more cut → raise surface
+  const o=(lo+hi)/2;for(const i of cells){let v=base[i]+o;if(v<-s.maxcut)v=-s.maxcut;D[i]=NAT[i]+v}
+}
+function secStats(k){
+  const A=CELL*CELL;let c=0,f=0,mc=0,mf=0;for(const i of secCells[k]){const v=D[i]-NAT[i];if(v<0){c-=v;mc=Math.max(mc,-v)}else{f+=v;mf=Math.max(mf,v)}}
+  return{ha:secCells[k].length*A/1e4,cut:c*A,fill:f*A,mc,mf};
+}
+
+// ——— layers
+let img=null,imgN=null,contours=[];
+function surf(which){return which==='n'?NAT:D}
+function paint(which,col){
+  const Z=surf(which),im=new ImageData(NX,NY),p=im.data,zr=[G.zmin,G.zmin+8.1],P=which==='n'?PN:PD;
+  for(let r=0;r<NY;r++)for(let c=0;c<NX;c++){
+    const i=r*NX+c,o=((NY-1-r)*NX+c)*4;if(!MASK[i]){p[o+3]=0;continue}
+    let rgb;const cf=D[i]-NAT[i];
+    if(col==='cf'&&which==='d'&&Math.abs(cf)>1e-4)rgb=ramp(CF,(cf+.3)/.6);
+    else if(col==='cf'&&which==='d')rgb=[214,212,206];
+    else rgb=ramp(HT,(Z[i]-zr[0])/(zr[1]-zr[0]));
+    let k=1;
+    if(st.shade){const zl=Z[c>0&&MASK[i-1]?i-1:i],zrr=Z[c<NX-1&&MASK[i+1]?i+1:i],zd=Z[r>0&&MASK[i-NX]?i-NX:i],zu=Z[r<NY-1&&MASK[i+NX]?i+NX:i];
+      const dx=(zrr-zl)*30/(2*CELL),dy=(zu-zd)*30/(2*CELL),nl=Math.hypot(dx,dy,1);k=.55+.6*Math.max(0,(dx*.6-dy*.6+.8)/nl/1.1)}
+    if(st.pond&&P[i]>0&&P[i]!==65535){const a=Math.min(.75,.25+P[i]/400);rgb=[lerp(rgb[0]*k,70,a),lerp(rgb[1]*k,160,a),lerp(rgb[2]*k,240,a)];k=1}
+    p[o]=rgb[0]*k;p[o+1]=rgb[1]*k;p[o+2]=rgb[2]*k;p[o+3]=255}
+  const oc=document.createElement('canvas');oc.width=NX;oc.height=NY;oc.getContext('2d').putImageData(im,0,0);return oc;
+}
+function contour(Z,step){
+  const segs=[];const z0=G.zmin;
+  for(let r=0;r<NY-1;r++)for(let c=0;c<NX-1;c++){
+    const a=r*NX+c,b=a+1,d=a+NX,e=d+1;if(!(MASK[a]&&MASK[b]&&MASK[d]&&MASK[e]))continue;
+    const v=[Z[a],Z[b],Z[e],Z[d]],lo=Math.min(...v),hi=Math.max(...v);
+    for(let L=Math.ceil((lo-z0)/step)*step+z0;L<hi;L+=step){
+      const P=[[c,r],[c+1,r],[c+1,r+1],[c,r+1]],pts=[];
+      for(let k=0;k<4;k++){const u=v[k],w=v[(k+1)%4];if((u<L)!==(w<L)){const t=(L-u)/(w-u),A=P[k],B=P[(k+1)%4];pts.push([(A[0]+(B[0]-A[0])*t+.5)*CELL,(A[1]+(B[1]-A[1])*t+.5)*CELL])}}
+      if(pts.length>=2)segs.push(pts[0],pts[1]);if(pts.length===4)segs.push(pts[2],pts[3]);
+    }}
+  return segs;
+}
+function rebuild(){img=paint(st.surf,st.col);imgN=paint('n','h');contours=contour(surf(st.surf),.25);draw()}
+
+// ——— view
+let W=0,H=0,dpr=1;
+function resize(){const r=$('mapwrap').getBoundingClientRect();dpr=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;if(!st.view)fitTo('sec');rebuild()}
+function fitTo(what){
+  let x0=0,y0=0,x1=NX*CELL,y1=NY*CELL;
+  if(what==='sec'){x0=y0=1e9;x1=y1=-1e9;G.sections.forEach(s=>s.poly.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}));x0-=120;x1+=120;y0-=120;y1+=120}
+  const s=Math.min((W||800)/(x1-x0),(H||600)/(y1-y0));st.view={s,cx:(x0+x1)/2,cy:(y0+y1)/2};
+}
+const toS=(x,y)=>[W/2+(x-st.view.cx)*st.view.s,H/2-(y-st.view.cy)*st.view.s];
+const toW=(sx,sy)=>[st.view.cx+(sx-W/2)/st.view.s,st.view.cy-(sy-H/2)/st.view.s];
+let dash=0,raf=0;
+function draw(){
+  if(!img)return;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  if(st.three){draw3d();return}
+  const [ox,oy]=toS(0,NY*CELL),sz=CELL*st.view.s;
+  ctx.imageSmoothingEnabled=sz<3;
+  ctx.drawImage(img,ox,oy,NX*sz,NY*sz);
+  if(st.swipe){ctx.save();ctx.beginPath();ctx.rect(0,0,W*st.swX,H);ctx.clip();ctx.drawImage(imgN,ox,oy,NX*sz,NY*sz);ctx.restore()}
+  if(st.cont&&sz>.6){ctx.strokeStyle='rgba(20,24,28,.38)';ctx.lineWidth=.8;ctx.beginPath();for(let i=0;i<contours.length;i+=2){const a=toS(...contours[i]),b=toS(...contours[i+1]);ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1])}ctx.stroke()}
+  if(st.flow){const F=st.surf==='n'?G.flow_n:G.flow_d;ctx.strokeStyle='#5cc8ff';ctx.lineCap='round';ctx.setLineDash([6,8]);ctx.lineDashOffset=-dash;
+    for(const w of [0,1,2,3]){ctx.lineWidth=.8+w*1.1;ctx.beginPath();for(const[i,j,l]of F){if(Math.min(3,Math.floor((l-2)*1.6))!==w&&!(w===0&&l<2))continue;const a=cxy(i),b=cxy(j);ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1])}ctx.stroke()}ctx.setLineDash([])}
+  G.sections.forEach((s,k)=>{ctx.beginPath();s.poly.forEach(([x,y],j)=>{const p=toS(x,y);j?ctx.lineTo(...p):ctx.moveTo(...p)});ctx.closePath();
+    ctx.lineWidth=k===st.sec?2.5:1.2;ctx.strokeStyle=k===st.sec?'#f0c050':'rgba(255,255,255,.75)';ctx.stroke();
+    const cx=s.poly.reduce((a,p)=>a+p[0],0)/s.poly.length,cy=s.poly.reduce((a,p)=>a+p[1],0)/s.poly.length,[x,y]=toS(cx,cy);
+    ctx.font='600 13px "Red Hat Text"';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(s.name.replace('Section ',''),x,y);ctx.fillStyle='#fff';ctx.fillText(s.name.replace('Section ',''),x,y)});
+}
+function cxy(i){const r=Math.floor(i/NX),c=i%NX;return toS((c+.5)*CELL,(r+.5)*CELL)}
+function tick(){dash=(dash+.5)%14;if(st.flow&&!st.three)draw();raf=requestAnimationFrame(tick)}
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)raf=requestAnimationFrame(tick);
+
+// ——— 3D: painter's-order quads, coloured from the current layer image
+function draw3d(){
+  const step=Math.max(2,Math.round(Math.sqrt(NX*NY/9000))),Z=surf(st.surf),pc=img.getContext('2d').getImageData(0,0,NX,NY).data;
+  const cy=Math.cos(st.yaw),sy=Math.sin(st.yaw),cp=Math.cos(st.pitch),sp=Math.sin(st.pitch);
+  const mx=NX*CELL/2,my=NY*CELL/2,zc=G.zmin+4,sc=Math.min(W,H)/(Math.max(NX,NY)*CELL)*1.05;
+  const P=(c,r)=>{const i=r*NX+c,x=(c+.5)*CELL-mx,y=(r+.5)*CELL-my,z=(Z[i]-zc)*st.vx,X=x*cy-y*sy,Y=x*sy+y*cy;return[W/2+X*sc,H/2-(Y*cp+z*sp)*sc,Y*sp]};
+  const quads=[];
+  for(let r=0;r+step<NY;r+=step)for(let c=0;c+step<NX;c+=step){const i=r*NX+c;if(!(MASK[i]&&MASK[i+step]&&MASK[i+step*NX]&&MASK[i+step*NX+step]))continue;
+    const a=P(c,r),b=P(c+step,r),d=P(c+step,r+step),e=P(c,r+step);const o=((NY-1-r)*NX+c)*4;quads.push([a[2]+b[2]+d[2]+e[2],a,b,d,e,pc[o],pc[o+1],pc[o+2]])}
+  quads.sort((p,q)=>q[0]-p[0]);
+  for(const[,a,b,d,e,R,Gg,B]of quads){ctx.fillStyle=`rgb(${R},${Gg},${B})`;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(d[0],d[1]);ctx.lineTo(e[0],e[1]);ctx.fill()}
+}
+
+// ——— panel, stats, timeline
+function selectSec(k){st.sec=k;const s=SET[k],ss=secStats(k);$('secName').textContent=G.sections[k].name;
+  $('secSub').textContent=`${ss.ha.toFixed(1)} ha · EziGrade field ${k} · grid 5 m at bearing 92°`;
+  for(const id of['ratio','maxcut','imp']){const key=id==='imp'?'imp':id;$(id).value=s[key];$(id+'N').value=s[key]}
+  document.querySelectorAll('#secBtns button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.sec===k));
+  stats();draw();
+}
+function stats(){
+  const ss=secStats(st.sec);let tc=0,tf=0;G.sections.forEach((_,k)=>{const t=secStats(k);tc+=t.cut;tf+=t.fill});
+  const pv=st.surf==='n'?G.pondvol_n:G.pondvol_d;
+  const S=[['Section cut','cut',fmt(ss.cut)+' m³'],['Section fill','fill',fmt(ss.fill)+' m³'],['Ratio','',(ss.cut/ss.fill).toFixed(2)],['m³ / ha','',fmt((ss.cut+ss.fill)/ss.ha/2)],
+    ['Max cut / fill','',`${ss.mc.toFixed(2)} / ${ss.mf.toFixed(2)} m`],['Job cut / fill','',`${fmt(tc)} / ${fmt(tf)} m³`],['Ponding','warn',`${fmt(pv)} m³ · ${(st.surf==='n'?G.pondha_n:G.pondha_d)} ha`],['Drains','ok','✓ all to exit']];
+  $('stats').innerHTML=S.map(([k,c,v])=>`<div class="stat"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join('');
+  const L=$('legend');L.innerHTML=st.col==='cf'&&st.surf==='d'?`Cut / fill (m)<div class="ramp" style="background:linear-gradient(90deg,${CF.map(c=>`rgb(${c})`).join(',')})"></div><div class="ramp-l"><span>0.3 cut</span><span>0</span><span>0.3 fill</span></div>`
+    :`Height (m AHD)<div class="ramp" style="background:linear-gradient(90deg,${HT.map(c=>`rgb(${c})`).join(',')})"></div><div class="ramp-l"><span>${G.zmin.toFixed(1)}</span><span>${(G.zmin+8.1).toFixed(1)}</span></div>`;
+}
+let solveT=0;
+function setVal(key,v,log=true){const s=SET[st.sec];s[key]=+v;$(key).value=v;$(key+'N').value=v;
+  const el=$('solve');el.className='solve busy';el.textContent='Preview · 20 m …';clearTimeout(solveT);
+  const t=performance.now();solve(st.sec);rebuild();stats();
+  solveT=setTimeout(()=>{el.className='solve';el.textContent=`Solved · 5 m grid · ${Math.max(1,Math.round(performance.now()-t))} ms`;if(log)logEv(`${{ratio:'Ratio',maxcut:'Max cut',imp:'Import'}[key]} → ${v}`)},450)}
+function logEv(what){EV.splice(cur+1);EV.push({lane:st.sec,what,set:{...SET[st.sec]},time:new Date().toTimeString().slice(0,5)});cur=EV.length-1;drawLanes()}
+function applyEv(i){for(let j=0;j<=i;j++){const e=EV[j];if(e.set&&e.lane<3)SET[e.lane]={...e.set}}G.sections.forEach((_,k)=>solve(k));cur=i;rebuild();selectSec(st.sec);drawLanes()}
+function drawLanes(){
+  const names=[...G.sections.map(s=>s.name),'Drain 1'],n=EV.length;
+  $('lanes').innerHTML=names.map((nm,l)=>`<div class="lane"><span>${nm}</span><div class="track">${EV.map((e,i)=>e.lane!==l?'':`<button class="dot${i>cur?' fut':''}${i===cur?' cur':''}${e.bm?' bm':''}" data-i="${i}" style="left:${4+i/(Math.max(n-1,1))*92}%;background:${l===3?'#5cc8ff':e.set?'#f0c050':'#9aa6ad'}" aria-label="${e.time} ${e.what}"></button>`).join('')}</div></div>`).join('');
+  const e=EV[cur];$('tlnow').textContent=e?`Now: ${e.time} · ${e.what}`:'';
+}
+function bind(){
+  document.querySelectorAll('[data-col]').forEach(b=>b.onclick=()=>{st.col=b.dataset.col;document.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x===b));rebuild();stats()});
+  document.querySelectorAll('[data-surf]').forEach(b=>b.onclick=()=>{st.surf=b.dataset.surf;document.querySelectorAll('[data-surf]').forEach(x=>x.setAttribute('aria-pressed',x===b));rebuild();stats()});
+  [['lShade','shade',1],['lCont','cont',0],['lFlow','flow',0],['lPond','pond',1]].forEach(([id,k,re])=>$(id).onchange=e=>{st[k]=e.target.checked;re?rebuild():draw()});
+  ['ratio','maxcut','imp'].forEach(k=>{$(k).oninput=e=>setVal(k,e.target.value);$(k+'N').onchange=e=>setVal(k,e.target.value)});
+  $('secBtns').onclick=e=>{const b=e.target.closest('button');if(b)selectSec(+b.dataset.sec)};
+  document.querySelectorAll('.methods:not(#secBtns) button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.methods:not(#secBtns) button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+  $('bFit').onclick=()=>{fitTo('sec');draw()};$('bAll').onclick=()=>{fitTo('all');draw()};
+  $('bSwipe').onclick=()=>{st.swipe=!st.swipe;$('bSwipe').setAttribute('aria-pressed',st.swipe);['swipe','tagL','tagR'].forEach(i=>$(i).style.display=st.swipe?'block':'none');$('swipe').style.left=W*st.swX+'px';draw()};
+  $('b3d').onclick=()=>{st.three=!st.three;$('b3d').setAttribute('aria-pressed',st.three);$('exag').style.display=st.three?'block':'none';$('legend').style.display=st.three?'none':'block';draw()};
+  $('vx').oninput=e=>{st.vx=+e.target.value;$('vxv').textContent=st.vx;draw()};
+  // map: pan, zoom, swipe drag, 3D turn, inspect
+  let drag=null;const mw=$('mapwrap');
+  mw.addEventListener('pointerdown',e=>{const r=mw.getBoundingClientRect(),x=e.clientX-r.left;drag={x:e.clientX,y:e.clientY,swipe:st.swipe&&Math.abs(x-W*st.swX)<20,moved:false};mw.setPointerCapture(e.pointerId)});
+  mw.addEventListener('pointermove',e=>{const r=mw.getBoundingClientRect(),sx=e.clientX-r.left,sy=e.clientY-r.top;
+    if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>2)drag.moved=true;drag.x=e.clientX;drag.y=e.clientY;
+      if(drag.swipe){st.swX=Math.max(0,Math.min(1,sx/W));$('swipe').style.left=sx+'px';draw()}
+      else if(st.three){st.yaw+=dx*.008;st.pitch=Math.max(.15,Math.min(1.45,st.pitch-dy*.006));draw()}
+      else{st.view.cx-=dx/st.view.s;st.view.cy+=dy/st.view.s;draw()}$('tip').style.display='none';return}
+    if(!st.three)inspect(sx,sy)});
+  mw.addEventListener('pointerup',e=>{drag=null});
+  mw.addEventListener('pointerleave',()=>$('tip').style.display='none');
+  mw.addEventListener('wheel',e=>{if(st.three)return;e.preventDefault();const r=mw.getBoundingClientRect(),sx=e.clientX-r.left,sy=e.clientY-r.top,[wx,wy]=toW(sx,sy),k=Math.exp(-e.deltaY*.0015);
+    st.view.s=Math.max(.05,Math.min(8,st.view.s*k));const[nx,ny]=toW(sx,sy);st.view.cx+=wx-nx;st.view.cy+=wy-ny;draw()},{passive:false});
+  mw.addEventListener('click',e=>{if(st.three)return;const r=mw.getBoundingClientRect(),[x,y]=toW(e.clientX-r.left,e.clientY-r.top);G.sections.forEach((s,k)=>{if(inPoly(x,y,s.poly))selectSec(k)})});
+  // timeline
+  $('lanes').addEventListener('mouseover',e=>{const b=e.target.closest('.dot');if(!b)return;const ev=EV[+b.dataset.i],tt=$('tltip'),r=b.getBoundingClientRect(),R=$('tl').getBoundingClientRect();
+    tt.innerHTML=`<b>${ev.time}</b> · ${G.sections[ev.lane]?.name||'Drain 1'}<br>${ev.what}${ev.set?`<br>Ratio ${ev.set.ratio} · max cut ${ev.set.maxcut} m`:''}${ev.bm?`<br>Bookmark: ${ev.bm}`:''}<br><span class="note">Click to go to this point</span>`;
+    tt.style.display='block';tt.style.left=Math.max(4,Math.min(R.width-tt.offsetWidth-4,r.left-R.left-60))+'px';tt.style.bottom=(R.bottom-r.top+6)+'px'});
+  $('lanes').addEventListener('mouseout',()=>$('tltip').style.display='none');
+  $('lanes').onclick=e=>{const b=e.target.closest('.dot');if(b)applyEv(+b.dataset.i)};
+  $('bUndo').onclick=()=>cur>0&&applyEv(cur-1);$('bRedo').onclick=()=>cur<EV.length-1&&applyEv(cur+1);
+  $('bRestoreAll').onclick=()=>{const i=cur;applyEv(i);logEv('Restored whole job to here')};
+  $('bRestoreSec').onclick=()=>logEv(`Restored ${G.sections[st.sec].name} to here`);
+  $('bReset').onclick=()=>{for(const i of secCells[st.sec])D[i]=NAT[i];rebuild();stats();logEv(`Reset ${G.sections[st.sec].name} to natural`)};
+  document.addEventListener('keydown',e=>{if(e.metaKey&&e.key.toLowerCase()==='z'){e.preventDefault();(e.shiftKey?$('bRedo'):$('bUndo')).click()}});
+  const ro=new ResizeObserver(()=>{const keep=st.view;resize();if(keep)st.view=keep;draw()});ro.observe($('mapwrap'));
+}
+function inspect(sx,sy){const[x,y]=toW(sx,sy),c=Math.floor(x/CELL),r=Math.floor(y/CELL),tip=$('tip');
+  if(c<1||r<1||c>=NX-1||r>=NY-1||!MASK[r*NX+c]){tip.style.display='none';return}
+  const i=r*NX+c,Z=surf(st.surf),gx=(Z[i+1]-Z[i-1])/(2*CELL),gy=(Z[i+NX]-Z[i-NX])/(2*CELL),cf=D[i]-NAT[i];
+  tip.innerHTML=`Natural <b>${NAT[i].toFixed(3)}</b> m<br>Design <b>${D[i].toFixed(3)}</b> m<br>${Math.abs(cf)<1e-4?'No change':cf<0?`<b style="color:var(--cut)">Cut ${(-cf).toFixed(2)} m</b>`:`<b style="color:var(--fill)">Fill ${cf.toFixed(2)} m</b>`}<br>Slope ${(Math.hypot(gx,gy)*100).toFixed(2)} %<br><span class="note">E ${(G.origin[0]+x).toFixed(0)} · N ${(G.origin[1]+y).toFixed(0)}</span>`;
+  tip.style.display='block';tip.style.left=Math.min(W-tip.offsetWidth-8,sx+14)+'px';tip.style.top=Math.min(H-tip.offsetHeight-8,sy+14)+'px'}
+}
+</script>
