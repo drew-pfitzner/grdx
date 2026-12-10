@@ -1,6 +1,6 @@
 # GRDX — session rules
 
-Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`** (plan 3; plans 1 and 2 are done, in `docs/archive/`). Build one step per session.
+Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`** (plan 4; plans 1–3 are done, in `docs/archive/`). Build one step per session.
 
 ## Each session
 1. Read `docs/PLAN.md`. Skim "Where things are". Read closely only the next unticked step and the
@@ -13,11 +13,18 @@ Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`,
    and the files touched.
 5. Stop. End with a 2–3 line summary for Drew and what he should check.
 
+For a bug report instead of a step: skip PLAN.md and the handover note. Fix it, test on WPN, commit.
+
 ## Keep context low
 - Don't re-research the manuals or re-decode the file formats. The findings are in `docs/archive/PLAN-v1.md`
   ("What the files tell us").
 - Read code files only when you need them. Use grep and read line ranges, not whole files.
 - Don't print large data. Summarise it with counts, min/max and a few rows.
+- The screen is all in `ui/app.html` (~3,000 lines); everything it calls is `class Api` in `app.py`. Grep these, never read them whole.
+- Real data in Python: `.venv/bin/python` then `import app; a = app.Api(); a._open_project("WPN")`, then
+  `a.design(sid, settings, commit=False)`, `a.water(...)` etc. Nothing is saved unless `commit=True`.
+- `tests/test_lp.py::test_ezigrade_lpx_matches_ezigrade` already fails. Don't chase it.
+- macOS + zsh: there is no `timeout`; quote globs (`grep --include='*.py'`). Don't `git stash`: it upsets staged renames.
 
 ## Facts
 - Survey data (read-only, never write here): the folder named in `survey_dir.txt` (git-ignored).
