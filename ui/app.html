@@ -158,6 +158,7 @@
   #drMenu { display:none; gap:7px; padding:8px; border:1px solid var(--line); border-radius:8px; } #drMenu.on { display:flex; }
   #drTop { gap:6px; } #drTop input { flex:1; min-width:0; } #drMenuB { padding:3px 10px; font-weight:700; } #drMenuB.on { background:#2a2f35; }
   #ready { display:flex; flex-direction:column; gap:3px; font-size:13px; }
+  #pre div { margin:2px 0; } #pre a { color:#7fd4ff; cursor:pointer; text-decoration:underline; } #pre .w { color:#f0c050; } #pre .ok { color:#6fd08c; }
   #ready .ok, #expLeft .ok { color:#6fd08c; } #ready .od, #expLeft .od { color:#f0c050; }
   #ready a, #expLeft a { color:#7fd4ff; cursor:pointer; text-decoration:underline; }
   .jobR { color:#f0c050; cursor:pointer; font-size:11px; white-space:nowrap; } .jobR:empty { display:none; }
@@ -480,6 +481,8 @@
       <label title="How close the machine builds to the design (RTK plus blade). The field check warns where that could hold water">Build within ±</label><input type="number" id="jTol" step="0.5" min="0.2" max="20" style="width:46px"><span class="hint">cm</span>
       <button id="bUseJob" title="Sections on another ratio take the job's and go out of date. Nothing is solved until you re-solve them">Use job ratio</button></div>
     <div class="hint" id="jrHint"></div>
+    <div class="row2"><h4>Before you export</h4></div>
+    <div class="hint" id="pre"></div>
     <div class="row2"><h4>Export</h4>
       <button id="expEzi" title="The file the controller reads: every survey point with natural + design heights, design points on each section grid and drain, and the triangles. Saved in the project's exports/ folder">.ezigrade</button>
       <button id="expAll" title="Also CSV (E, N, natural, design, cut, fill), LandXML (natural + design TINs), KML for Google Earth (cut/fill squares, outlines, drains) and GeoJSON (outlines + drains with their report)">All files</button></div>
@@ -2394,7 +2397,40 @@ function renderReady() {
   for (const a of document.querySelectorAll('#ready a[data-k], #expLeft a[data-k]'))
     a.onclick = () => a.dataset.k === 's' ? select(a.dataset.id) : selectDrain(a.dataset.id);
 }
-function loadReport() { renderReady(); clearTimeout(repT); repT = setTimeout(async () => {
+// ----- Plan 5 F5: pre-flight before export. Quick lines now; the field check + TIN volumes when the job view shows -----
+let PRE = null, preT = 0, preReq = 0, EVN = 0;
+AFTER_SECS.unshift(r => { EVN = r.events || 0; });
+function renderPre5() {
+  const a = s => `<a data-id="${esc(s.id)}">${esc(s.name)}</a>`, L = [];
+  const seen = new Set(), ov = [];
+  for (const s of SECS) for (const o of s.overlaps || []) {
+    const k = [s.id, o.id].sort().join('/'); if (seen.has(k)) continue; seen.add(k);
+    ov.push(`${a(s)}/${a(o)} ${o.m2.toLocaleString()} m²`); }
+  if (ov.length) L.push(`<span class="w">⚠ Overlaps</span> (the later section wins in the export): ${ov.join(', ')}`);
+  if (JR.differ.length) L.push(`<span class="w">⚠ Cut : fill not ${JR.ratio}</span>: ${JR.differ.map(x => `${a(x)} ${x.ratio}`).join(', ')}`);
+  const edge = SECS.filter(s => s.design && !s.design.stale && s.design.stats && s.design.stats.edge_cells);
+  if (edge.length) L.push(`<span class="w">⚠ Cells past the survey edge</span> (heights guessed): ${edge.map(s => `${a(s)} ${s.design.stats.edge_cells}`).join(', ')}`);
+  if (!PRE || PRE.ev !== EVN) L.push('Field check and finished-surface volumes: working…');
+  else {
+    const R = PRE.risky, ha = R.reduce((t, x) => t + x.risky_ha, 0), np = R.reduce((t, x) => t + x.ponds, 0);
+    L.push(!R.length ? `<span class="ok">✓ Field check ± ${PRE.tol_cm} cm: drains</span>` :
+      `<span class="w">⚠ Field check ± ${PRE.tol_cm} cm</span>: risky ${ha.toFixed(1)} ha` + (np ? `, ${np} ponds could form` : '') + ' · ' +
+      [...R].sort((x, y) => y.risky_ha - x.risky_ha).slice(0, 6).map(x => `${a(x)} ${x.risky_ha.toFixed(1)} ha${x.ponds ? ` (${x.ponds})` : ''}`).join(', ') + (R.length > 6 ? ` +${R.length - 6} more` : ''));
+    const v = PRE.volumes;
+    if (v) L.push(`Finished surface (1 m on the export TIN, ${v.ha} ha): cut <b>${fx(v.cut_m3)}</b>, fill <b>${fx(v.fill_m3)}</b> m³ · the 5 m grid said ${fx(v.grid_cut_m3)} / ${fx(v.grid_fill_m3)}`);
+  }
+  $('pre').innerHTML = L.map(x => `<div>${x}</div>`).join('');
+  for (const el of $('pre').querySelectorAll('a[data-id]')) el.onclick = () => select(el.dataset.id);
+}
+function loadPre() {
+  renderPre5(); clearTimeout(preT);
+  preT = setTimeout(async () => {
+    if (selId || drSel || !SECS.some(s => s.design)) return;          // only in the job view
+    const req = ++preReq, r = await pywebview.api.preflight();
+    if (req === preReq && r.ok) { PRE = {...r, ev: EVN}; renderPre5(); }
+  }, 600);
+}
+function loadReport() { renderReady(); loadPre(); clearTimeout(repT); repT = setTimeout(async () => {
   const off = totOff(), r = await pywebview.api.report([...off]);
   const el = $('repT'), hint = $('repHint');
   if (!r.ok || !r.rows.length) { el.innerHTML = ''; hint.textContent = r.ok ? 'Nothing to report yet.' : ''; $('report').style.display = r.ok && (SECS.length || DRS.length) ? 'flex' : 'none'; return; }
@@ -2544,7 +2580,7 @@ function toJob() {
   if (drSel) selectDrain(null);
   if (ftSel) pickFeature(null);
   if (selId) { clearPick(); selId = null; renderList(); }
-  draw();
+  draw(); loadPre();
 }
 $('bJob').onclick = toJob;
 const _selectU2 = select;

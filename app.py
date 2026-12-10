@@ -232,6 +232,43 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    def preflight(self):
+        """F5, before export: the field check of every designed section, and the volumes counted on a 1 m
+        sample of the export TIN (inside the designed outlines) against the grid's own figures. Cached per event."""
+        try:
+            key = (self._ev(), self.secs.tolerance_cm())
+            if (hit := self._hit("pre", key)) is not None:
+                return hit
+            t = time.time()
+            risky = []
+            for L in self._layers():
+                r = self.field_check(L["id"])
+                if r.get("ok") and not r.get("none") and (r["risky_ha"] >= 0.01 or r["ponds"]):
+                    risky.append({"id": L["id"], "name": L["name"], "risky_ha": r["risky_ha"], "ponds": r["ponds"]})
+            vol = None
+            secs = [s for s in self.sections()["sections"] if s.get("design") and not s["design"].get("stale")]
+            if secs:
+                from scipy.interpolate import LinearNDInterpolator
+                job = self._job_surface()[0]
+                pts = np.column_stack([job["e"], job["n"]])
+                f = LinearNDInterpolator(pts - pts.mean(0), job["z"] - job["design"])
+                e0, n0 = np.min([np.min(s["coords"], 0) for s in secs], 0)
+                e1, n1 = np.max([np.max(s["coords"], 0) for s in secs], 0)
+                E, N = np.meshgrid(np.arange(e0, e1, 1.0) + 0.5, np.arange(n0, n1, 1.0) + 0.5)
+                E, N = E.ravel(), N.ravel()
+                k = np.zeros(E.size, bool)
+                for s in secs:
+                    k |= inside(s["coords"], E, N)
+                dz = np.nan_to_num(f(np.column_stack([E[k], N[k]]) - pts.mean(0)))
+                grid_cut = sum(s["design"]["stats"]["cut_m3"] - ((s.get("overlap_lost") or {}).get("cut_m3") or 0) for s in secs)
+                grid_fill = sum(s["design"]["stats"]["fill_m3"] - ((s.get("overlap_lost") or {}).get("fill_m3") or 0) for s in secs)
+                vol = {"cut_m3": round(float(np.maximum(dz, 0).sum())), "fill_m3": round(float(np.maximum(-dz, 0).sum())),
+                       "grid_cut_m3": grid_cut, "grid_fill_m3": grid_fill, "ha": round(float(k.sum()) / 1e4, 2)}
+            out = {"ok": True, "risky": risky, "tol_cm": key[1], "volumes": vol, "ms": round((time.time() - t) * 1000)}
+            return self._keep("pre", key, out)
+        except Exception as e:
+            return _err(e)
+
     def use_job_ratio(self):
         """Sections on another ratio take the job's and go out of date (one event each; nothing re-solved)."""
         return self._do(self.secs and self.secs.use_job_ratio)

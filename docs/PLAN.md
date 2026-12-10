@@ -98,7 +98,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   and test S31 lands near 1.3. (b) `grid_sampler` past the last cell centre: carry the grade on
   (linear from the two nearest inside cells) instead of holding it flat; plane methods use
   `design.heights` exactly. Re-export WPN: the change is only along outlines, ≤ 1 cm.
-- [ ] **F5. Pre-flight before export.** In Finish, before the Export buttons: overlaps, mixed ratios,
+- [x] **F5. Pre-flight before export.** In Finish, before the Export buttons: overlaps, mixed ratios,
   risky flats, out-of-date sections, drains that can't solve, cells off the survey (`edge_cells`), and
   "Volumes from the finished surface: cut x, fill y (grid said x′, y′)" counted on a 1 m sample of the
   export TIN. Each line links to what it is about. Export still works with warnings.
@@ -186,3 +186,9 @@ bumps every 20 m (bilinear). `Api.field_check(sid)` on the saved design, cached 
 under the volumes ("Field check ± 2 cm: risky 7.91 ha · 16 ponds could form") with Show = hatched layer. "Build
 within ± cm" in Finish is a `job.set` event (default 2). WPN at ± 2 cm: S3 7.9 ha risky, S12 2.2, S22 1.2, Pond fix 1 all.
 Files: grdx/fieldcheck.py, grdx/sections.py, app.py, ui/app.html, tests/test_fieldcheck.py.
+
+**F5 (2026-12-10).** "Before you export" in Finish: overlaps, cut : fill not the job's, cells past the survey edge
+(from SECS), then `Api.preflight()` (cached per event, 4.7 s cold on WPN, only asked in the job view): field check
+of every section + volumes on a 1 m sample of the export TIN vs the 5 m grid (WPN: 18,166 / 16,239 vs 18,220 / 16,502
+m³). Names link to the section. Out-of-date / drain lines stay in `#expLeft` below. Drew test (tractor blend) still open.
+Files: app.py, ui/app.html.
