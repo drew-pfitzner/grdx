@@ -111,7 +111,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   cached on the event count, and applying a new event copies only the touched item, not the whole job.
   `all()`, `features()`, `drains()` share one replay. Targets on WPN: `sections()` < 0.15 s, S3
   preview ≤ 2.7 s. Timeline / restore / undo tests unchanged.
-- [ ] **S2. Quick drag preview for big Variable/Drain sections.** While a slider is held on a section
+- [x] **S2. Quick drag preview for big Variable/Drain sections.** While a slider is held on a section
   with more than ~5,000 cells: solve at 10 m, balance from the saved blend shares (no extra rounds),
   shown as "Preview (10 m)". Let go → the full 5 m solve as now, and the status says when it is done.
   Also skip the 20 m width pass when the saved design's blend field can be reused (outline unchanged).
@@ -191,4 +191,10 @@ Files: grdx/fieldcheck.py, grdx/sections.py, app.py, ui/app.html, tests/test_fie
 (from SECS), then `Api.preflight()` (cached per event, 4.7 s cold on WPN, only asked in the job view): field check
 of every section + volumes on a 1 m sample of the export TIN vs the 5 m grid (WPN: 18,166 / 16,239 vs 18,220 / 16,502
 m³). Names link to the section. Out-of-date / drain lines stay in `#expLeft` below. Drew test (tractor blend) still open.
+Files: app.py, ui/app.html.
+
+**S2 (2026-12-10), partly.** Drag previews (Variable/Drain) balance in one solve + a lift (`_quick`), saved solves
+unchanged. S3 has no design on the 20 m (or 10 m) preview grid, so dragging there said "No design fits": now it
+falls back to its own grid (`FINE_PREV`), 3.8 s. Target < 1 s on S3 missed: one 5 m HiGHS solve is 2.1 s. Others
+0.1–0.25 s. Skipping the 20 m width pass was tried and dropped: it moves full designs up to 10 cm for 0.1 s.
 Files: app.py, ui/app.html.

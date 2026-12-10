@@ -315,6 +315,8 @@ class Api:
                 if s.get("locked"):
                     raise ValueError(f"{s['name']} is locked. Unlock it to change it.")
                 st = self._exit_drain(s, settings or saved or {})
+                if not commit and settings:
+                    st = {**st, "_quick": True}             # S2: a drag preview balances in one solve
                 rec, g, d = self._solve(s, st)
                 if st.get("exit_drain"):
                     rec["exit_drain"] = st["exit_drain"]
@@ -343,7 +345,8 @@ class Api:
         within max(2 m³, 0.5 %), at most 3 solves. A Variable or Drain design on a fine grid gets the band's
         widths from a quick 20 m pass first. st["blend_bal"] False = the old way."""
         b = blend.settings(st)
-        st = {k: v for k, v in st.items() if k not in ("_blend_m3", "_blend_w")}
+        quick = bool(st.get("_quick"))                 # S2: a drag preview
+        st = {k: v for k, v in st.items() if k not in ("_blend_m3", "_blend_w", "_quick")}
         if isinstance(st.get("blend_bal"), dict):      # a saved design (Re-solve) keeps {"on": …}: off stays off
             st["blend_bal"] = st["blend_bal"].get("on") is not False
         if not b or st.get("blend_bal", True) is False:
@@ -392,7 +395,7 @@ class Api:
                     return best
             return None
 
-        def run(st, like, most):
+        def run(st, like, most, last_lift=False):
             """Solve with shares (widths from `like`), correct, solve again… Returns (best, solves)."""
             g0 = make_grid(self.surf, s["coords"], spacing=float(st.get("spacing") or 5), bearing=float(brg) % 360)
             w, x, n, best = blend.edge_share(g0, s["coords"], nat, b, fields, polys, surv, like), 0.0, 0, None
@@ -402,6 +405,8 @@ class Api:
                 off, c, fi, f = measure(rec, g, d)
                 if best is None or abs(off) < abs(best[0]):
                     best = (off, rec, g, d, c, fi, f)
+                if last_lift and n >= most and lp and abs(off) > tol(rec["stats"], c) and g.mask.shape == g0.mask.shape:
+                    return nudge(rec, g, d, off, w) or best, n
                 if abs(off) <= tol(rec["stats"], c) or n >= most or g.mask.shape != g0.mask.shape:
                     return best, n
                 if lp and g.mask.shape == g0.mask.shape:
@@ -415,13 +420,18 @@ class Api:
 
         like = next((L["field"] for L in self._layers() if L["id"] == s["id"] and L["field"]), None)  # saved design
         rounds = 0
-        if lp and float(st.get("spacing") or 5) < 20:
+        quick = quick and lp
+        if quick:                      # a drag preview: one solve on the saved design's band shares, then a lift
+            best, n = run(st, like, 1, last_lift=True)
+            rounds = n
+        elif lp and float(st.get("spacing") or 5) < 20:
             try:                       # a quick 20 m pass first: the band's real widths (the lean cap widens it)
                 (*_, like), rounds = run({**st, "spacing": 20.0}, like, 1)
             except Exception:
                 pass
-        best, n = run(st, like, 3)
-        rounds += n
+        if not quick:
+            best, n = run(st, like, 3)
+            rounds += n
         off, rec, g, d, c, fi, _ = best
         sc = rec["stats"]
         tc, tf = sc["cut_m3"] + c, sc["fill_m3"] + fi

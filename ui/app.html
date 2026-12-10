@@ -1085,17 +1085,22 @@ function putLP(d) {
 const SL = [['rSmooth', 'lSmooth'], ['rCut', 'lCut'], ['rFill', 'lFill']];
 const slTo = (r, n) => { $(r).value = $(n).value === '' ? $(r).max : $(n).value; };
 const slFrom = (r, n) => { $(n).value = +$(r).value >= +$(r).max - 1e-9 ? '' : $(r).value; };
+const FINE_PREV = new Set();      // S2: sections whose limits have no answer on the 20 m preview grid
 async function loadDesign(settings = null, commit = false) {
   const s = sel(); if (!s) { DZ = null; renderDesign(); return; }
   if (!settings && !s.design) { DZ = null; renderDesign(); draw(); return; }
   if (busy && !commit) { queued = {settings}; return; }      // keep only the latest (null = reload the saved one)
   const full = settings;                                     // what you asked for (the preview runs it on 20 m)
-  if (settings && isLP(settings.method) && !commit)        // live preview on a coarse grid; letting go solves the full grid
+  if (settings && isLP(settings.method) && !commit && !FINE_PREV.has(s.id))   // live preview on a coarse grid; letting go solves the full grid
     settings = {...settings, spacing: Math.max(20, settings.spacing || 5)};
   busy = true;
   if (commit && settings && isLP(settings.method)) sayStatus('Solving the full grid…');
   const t = performance.now();
-  const r = await pywebview.api.design(s.id, settings, commit);
+  let r = await pywebview.api.design(s.id, settings, commit);
+  if (!r.ok && !commit && full && settings.spacing > (full.spacing || 5) && r.msg.startsWith('No design fits')) {
+    FINE_PREV.add(s.id);                  // too coarse for its limits (S3): preview this one on its own grid
+    settings = full; r = await pywebview.api.design(s.id, settings, commit);
+  }
   busy = false;
   if (!r.ok) {
     // outline moved and the saved limits no longer fit: say so, and stop showing the old outline's design
