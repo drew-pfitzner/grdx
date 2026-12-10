@@ -130,7 +130,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   page (marching squares), so changing the step is instant. Painted through `layer()` like the surface.
   Also in the 3D view, and as a folder in the KML export. Test: WPN, 0.1 m on natural matches the
   relief shading; step change < 100 ms.
-- [ ] **C2. Numbers as pictures.** In the section panel, all in the map's cut/fill colours:
+- [x] **C2. Numbers as pictures.** In the section panel, all in the map's cut/fill colours:
   (a) Cut : fill as one bar (cut | fill widths in m³) with a tick at the target ratio, in place of the
   bare numbers in `#dSum`. (b) Under Limits, a small depth histogram of cut and fill with the max cut /
   max fill lines on it, so you can see how much ground sits on a limit. (c) Main % and Cross % min/max
@@ -204,3 +204,9 @@ Files: app.py, ui/app.html.
 page, painted with `layer()`: step change 4–21 ms. Every 5th line heavier + labelled; Difference = red cut / blue fill,
 0 bold (|dz| < 5 mm counts as 0). Also in 3D (on the ground shown) and a KML folder (`grdx/contour.py`, the export step).
 Files: grdx/contour.py, grdx/export.py, app.py, ui/app.html, tests/test_contour.py.
+
+**C2 (2026-12-10).** Section panel: `cfBar` (cut | fill m³ in the map colours, white tick where the cut ends at the
+target ratio, then the numbers incl. achieved ratio and max fill) replaces the bare `#dSum`; under Limits `rngBar` for
+Main % / Cross % (allowed range edged blue, the design's `got` range yellow) and `histSvg` (depth histogram, dashed
+max cut / fill lines, "26 cells on a limit"); Smooth said in words (`#smWords`). All in `renderPics`. No API change.
+Files: ui/app.html.

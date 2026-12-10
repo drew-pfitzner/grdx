@@ -106,6 +106,15 @@
   #dStatus { display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:var(--dim); }
   #dState { flex:1; } #dState.ok { color:#6fd08c; } #dState.stale { color:#f0c050; } #dState.bad { color:#ff8a7a; }
   #bStat { flex:none; padding:3px 10px; background:#f0c050; color:#222; border:0; border-radius:5px; font-weight:600; cursor:pointer; }
+  .cfbar { position:relative; display:flex; height:9px; border-radius:3px; overflow:visible; margin:4px 0 3px; background:#2a3138; }
+  .cfbar .c { background:#e8705e; border-radius:3px 0 0 3px; } .cfbar .f { background:#5b8fe6; border-radius:0 3px 3px 0; }
+  .cfbar .tk { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.5); }
+  .rng { position:relative; height:8px; margin:-1px 0 5px 78px; background:#262c32; border-radius:3px; } .rng:empty { display:none; }
+  .rng .ok { position:absolute; top:0; bottom:0; background:rgba(127,212,255,.18); border-left:1px solid #7fd4ff; border-right:1px solid #7fd4ff; }
+  .rng .got { position:absolute; top:2px; bottom:2px; background:#f0c050; border-radius:2px; min-width:2px; }
+  .rng span { position:absolute; top:9px; font-size:9px; color:var(--dim); transform:translateX(-50%); white-space:nowrap; }
+  #dHist { margin:2px 0 4px; } #dHist:empty { display:none; } #dHist svg { display:block; width:100%; }
+  #smWords { margin:-2px 0 4px 78px; font-size:10.5px; } #smWords:empty { display:none; }
   #dSum { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; margin-top:2px; } #dSum b { color:var(--text); font-weight:500; }
   #cfRow { display:block; margin-top:4px; }
   #lpBox { display:none; flex-direction:column; gap:6px; border-left:2px solid #f0c050; padding-left:8px; }
@@ -414,10 +423,14 @@
         <div class="row2"><span class="hint" title="Each limit makes a design harder to find. If "no design fits", loosen one or press Reset limits.">A blank box = no limit</span><button id="bLpReset" class="mini" title="Clear every limit back to the start settings and solve">Reset limits</button></div>
         <div id="bearSlot"></div>
         <div class="ctl2"><label title="The range the slope along may take anywhere. Drain uses Min fall instead of a min.">Main %</label><input type="number" id="lMainMin" step="0.01" title="Min main fall %" placeholder="min"><input type="number" id="lMainMax" step="0.01" title="Max main fall %" placeholder="max"></div>
+        <div class="rng" id="rngMain"></div>
         <div class="ctl2"><label title="The range the slope across may take. − = rises to the right.">Cross %</label><input type="number" id="lCrossMin" step="0.01" title="Min cross fall % (− = rises to the right)" placeholder="min"><input type="number" id="lCrossMax" step="0.01" title="Max cross fall %" placeholder="max"></div>
+        <div class="rng" id="rngCross"></div>
         <div class="ctl"><label title="How fast the slope may change, % per 100 m. Off = any. Small = strict; 0 = one flat plane, which rarely fits.">Smooth</label><input type="range" id="rSmooth" min="0.01" max="1.01" step="0.01" title="Slide to the right end for off"><input type="number" id="lSmooth" step="0.01" min="0" placeholder="off"></div>
+        <div class="hint" id="smWords"></div>
         <div class="ctl"><label title="The deepest dig and highest fill anywhere, metres. Off = no limit.">Max cut m</label><input type="range" id="rCut" min="0.05" max="1.51" step="0.01" title="Slide to the right end for off"><input type="number" id="lCut" step="0.01" min="0" placeholder="off"></div>
         <div class="ctl"><label title="The deepest dig and highest fill anywhere, metres. Off = no limit.">Max fill m</label><input type="range" id="rFill" min="0.05" max="1.51" step="0.01" title="Slide to the right end for off"><input type="number" id="lFill" step="0.01" min="0" placeholder="off"></div>
+        <div id="dHist" title="How deep the cut (red) and fill (blue) is across the section's cells. The lines are the max cut / max fill limits"></div>
         <div class="ctl2"><label title="Keeps the finished ground between these heights, m.">Height m</label><input type="number" id="lZMin" step="0.1" placeholder="min"><input type="number" id="lZMax" step="0.1" placeholder="max"></div>
         <div class="ctl2"><label title="Dirt brought in (+) or carted away (−), m³. 0 = cut and fill balance.">Import m³</label><input type="number" id="lImp" step="100" value="0"><span class="hint">+ in, − out</span></div>
         <div class="ctl2"><label title="How often the surface may bend, m. Smaller follows the ground closer but solves slower.">Knots m</label><input type="number" id="lKnot" step="5" min="5" value="20"><span class="hint" id="lGot"></span></div>
@@ -3212,9 +3225,57 @@ function renderStatus() {
   else sayStatus(`✓ Saved${mine ? ` · ${msText(mine.ms)}` : ''}`, 'ok');
   let t = d && !w ? d.stats : null;
   if (t && mine && mine.blend) t = {...t, cut_m3: t.cut_m3 + mine.blend.cut_m3, fill_m3: t.fill_m3 + mine.blend.fill_m3};
-  $('dSum').innerHTML = t ? `Cut <b>${fx(t.cut_m3)}</b> · Fill <b>${fx(t.fill_m3)}</b> m³ · max cut <b>${t.max_cut.toFixed(2)}</b> m` : '';
+  $('dSum').innerHTML = t ? cfBar(t, +d.ratio || 1.4) : '';
 }
 RENDER_DESIGN.push(renderStatus);
+// ----- Plan 5 C2: numbers as pictures, in the map's cut / fill colours -----
+function cfBar(t, r) {          // cut | fill as one bar (m³), with a tick where the cut would sit at the target ratio
+  const all = t.cut_m3 + t.fill_m3 || 1, c = 100 * t.cut_m3 / all, tick = 100 * r / (1 + r);
+  const got = t.fill_m3 ? t.cut_m3 / t.fill_m3 : null;
+  return `<div class="cfbar" title="Cut | fill, m³. The white tick is where the cut would end at ${r} : 1"><div class="c" style="width:${c}%"></div>` +
+    `<div class="f" style="flex:1"></div><div class="tk" style="left:${tick}%"></div></div>` +
+    `<span style="color:#ff8a7a">Cut <b>${fx(t.cut_m3)}</b></span> · <span style="color:#7fb0ff">Fill <b>${fx(t.fill_m3)}</b></span> m³` +
+    (got ? ` · <b>${got.toFixed(2)}</b> : 1` : '') + ` · max cut <b>${t.max_cut.toFixed(2)}</b> · fill <b>${t.max_fill.toFixed(2)}</b> m`;
+}
+function rngBar(el, lo, hi, got, free) {   // allowed range (blue edges) and what the design used (yellow)
+  if (!got) { el.innerHTML = ''; return; }
+  const vals = [got[0], got[1], lo, hi].filter(v => v != null && Number.isFinite(+v)).map(Number);
+  let a = Math.min(...vals), b = Math.max(...vals); const pad = Math.max(0.02, (b - a) * 0.15); a -= pad; b += pad;
+  const X = v => (100 * (v - a) / (b - a)).toFixed(1) + '%';
+  const L = lo == null || lo === '' ? a : +lo, H = hi == null || hi === '' ? b : +hi;
+  el.innerHTML = (free ? '' : `<div class="ok" style="left:${X(L)};width:calc(${X(H)} - ${X(L)})"></div>`) +
+    `<div class="got" style="left:${X(got[0])};width:calc(${X(got[1])} - ${X(got[0])})" title="This design: ${got[0].toFixed(3)} to ${got[1].toFixed(3)} %"></div>` +
+    `<span style="left:${X(got[0])}">${got[0].toFixed(2)}</span><span style="left:${X(got[1])}">${got[1].toFixed(2)}</span>`;
+  el.style.marginBottom = '14px';
+}
+function histSvg(dz, mc, mf) {             // depth histogram: fill to the left, cut to the right; limit lines
+  if (!dz || dz.length < 4) return '';
+  const lo = Math.min(-0.02, ...dz.map(v => Math.max(v, -2))), hi = Math.max(0.02, ...dz.map(v => Math.min(v, 2)));
+  const L = Math.min(-(mf || 0), lo), H = Math.max(mc || 0, hi), n = 40, w = (H - L) / n, bins = new Array(n).fill(0);
+  for (const v of dz) if (Math.abs(v) > 0.005) bins[Math.min(n - 1, Math.max(0, Math.floor((v - L) / w)))]++;
+  const top = Math.max(...bins) || 1, W = 240, Hh = 46, x = v => (W * (v - L) / (H - L)).toFixed(1);
+  let s = `<svg viewBox="0 0 ${W} ${Hh + 12}" height="${Hh + 12}">`;
+  bins.forEach((b, i) => { if (!b) return; const v = L + (i + 0.5) * w, h = Math.max(1, (Hh - 2) * Math.sqrt(b / top));
+    s += `<rect x="${x(L + i * w)}" y="${Hh - h}" width="${Math.max(1, W / n - 1)}" height="${h}" fill="${v > 0 ? '#e8705e' : '#5b8fe6'}"/>`; });
+  s += `<line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${Hh}" stroke="#666"/>`;
+  const at = (v, lab) => `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${Hh}" stroke="#f0c050" stroke-dasharray="3 2"/><text x="${x(v)}" y="${Hh + 10}" font-size="9" fill="#f0c050" text-anchor="middle">${lab}</text>`;
+  if (mf) s += at(-mf, `fill ${mf}`);
+  if (mc) s += at(mc, `cut ${mc}`);
+  const near = (lim, sgn) => lim ? dz.filter(v => sgn * v >= lim - 0.005).length : 0, k = near(mc, 1) + near(mf, -1);
+  s += `<text x="2" y="${Hh + 10}" font-size="9" fill="#8a949e">${(-L).toFixed(2)} m fill</text><text x="${W - 2}" y="${Hh + 10}" font-size="9" fill="#8a949e" text-anchor="end">${H.toFixed(2)} m cut</text></svg>`;
+  return s + (k ? `<div class="hint">${k} cell${k > 1 ? 's' : ''} on a limit</div>` : '');
+}
+RENDER_DESIGN.push(function renderPics() {
+  const s = sel(), mine = DZ && DZ.sid === selId ? DZ : null, d = mine ? mine.design : s && s.design;
+  const lp = d && isLP(d.method), gr = lp && d.got ? d.got : null;
+  rngBar($('rngMain'), d && d.method !== 'drain' ? d.main_min : d && d.drain_min, d && d.main_max, gr && gr.main, !lp);
+  rngBar($('rngCross'), d && d.cross_min, d && d.cross_max, gr && gr.cross, !lp);
+  const sm = $('lSmooth').value;
+  $('smWords').textContent = !lp ? '' : sm === '' ? 'Off: the grade may change as fast as it likes' : +sm === 0 ? 'One flat plane: the grade may not change'
+    : `The grade may change ${(+sm).toFixed(2)} % per 100 m (${(+sm * 0.2).toFixed(3)} % over a 20 m knot)`;
+  $('dHist').innerHTML = lp && mine ? histSvg(mine.dz.slice(0, mine.idx.length), d.max_cut, d.max_fill) : '';
+});
+$('lSmooth').addEventListener('input', () => RENDER_DESIGN.find(f => f.name === 'renderPics')());
 // A slider gives up keyboard focus when you let go of it, so the arrow keys move the map, not the setting.
 document.addEventListener('pointerup', () => { const a = document.activeElement; if (a && a.type === 'range') a.blur(); });
 addEventListener('keydown', e => {
