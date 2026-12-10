@@ -136,7 +136,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   max fill lines on it, so you can see how much ground sits on a limit. (c) Main % and Cross % min/max
   as a bar with the achieved range (`lGot`) drawn inside it. (d) Smooth said in words beside the box:
   "grade may change 0.1 % per 100 m".
-- [ ] **C3. Re-solve what's out of date, and one set of state marks.** Job view: "Re-solve 3 out of
+- [x] **C3. Re-solve what's out of date, and one set of state marks.** Job view: "Re-solve 3 out of
   date" runs them in order (locked neighbours first) with a progress line, one event each. One mark per
   state used everywhere (job list, ready list, map label): ✓ saved · ◐ preview · ↻ out of date ·
   ✕ no design fits · ○ no design, coloured the same way each time.
@@ -209,4 +209,10 @@ Files: grdx/contour.py, grdx/export.py, app.py, ui/app.html, tests/test_contour.
 target ratio, then the numbers incl. achieved ratio and max fill) replaces the bare `#dSum`; under Limits `rngBar` for
 Main % / Cross % (allowed range edged blue, the design's `got` range yellow) and `histSvg` (depth histogram, dashed
 max cut / fill lines, "26 cells on a limit"); Smooth said in words (`#smWords`). All in `renderPics`. No API change.
+Files: ui/app.html.
+
+**C3 (2026-12-11).** `MARKS` + `stateOf(s)` + `markHtml`: ✓ saved · ◐ preview · ↻ out of date · ✕ no design fits ·
+○ no design, used in the job list, the ready list and beside the map label. Finish: "↻ Re-solve n out of date" solves
+each with its saved settings (one event each; ones joined to a locked section first) with "2 of 4: S13…" and lists
+what failed. Copy test: after "Use job ratio", 3 of 4 re-solved in 8.2 s; S12 at 1.3 has no design within its limits.
 Files: ui/app.html.

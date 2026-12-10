@@ -168,6 +168,7 @@
   #drTop { gap:6px; } #drTop input { flex:1; min-width:0; } #drMenuB { padding:3px 10px; font-weight:700; } #drMenuB.on { background:#2a2f35; }
   #ready { display:flex; flex-direction:column; gap:3px; font-size:13px; }
   #pre div { margin:2px 0; } #pre a { color:#7fd4ff; cursor:pointer; text-decoration:underline; } #pre .w { color:#f0c050; } #pre .ok { color:#6fd08c; }
+  .mk { font-weight:700; } .sec .st .mk { margin-left:3px; }
   #ready .ok, #expLeft .ok { color:#6fd08c; } #ready .od, #expLeft .od { color:#f0c050; }
   #ready a, #expLeft a { color:#7fd4ff; cursor:pointer; text-decoration:underline; }
   .jobR { color:#f0c050; cursor:pointer; font-size:11px; white-space:nowrap; } .jobR:empty { display:none; }
@@ -490,6 +491,7 @@
   </div>
   <div id="report" class="jobv">
     <div class="row2"><h3 style="flex:1">Finish</h3><span class="hint" id="readyN"></span></div>
+    <div class="row2" id="reRow" style="display:none"><button id="bReAll" title="Solve each out-of-date section again with its saved settings, one event each. Sections next to a locked one go first">↻ Re-solve</button><span class="hint" id="reHint"></span></div>
     <div id="ready"><div id="readySec"></div><div id="readyDr"></div><div class="jobv" id="pondsLeft"></div></div>
     <div class="row2"><h4>Report</h4>
       <button id="repPdf" title="Table, totals and the cut/fill map with flow lines, saved in the project's reports/ folder">PDF</button>
@@ -678,6 +680,16 @@ const toLocal = c => c.map(([e, n]) => [e - D.origin[0], n - D.origin[1]]);
 const toMGA = c => c.map(([x, y]) => [x + D.origin[0], y + D.origin[1]]);
 const sel = () => SECS.find(s => s.id === selId);
 function edges(s) { return toLocal(s.coords); }
+// Plan 5 C3: one mark per state, the same everywhere (job list, ready list, map label)
+const MARKS = {saved: ['✓', '#5fd38a', 'Saved'], preview: ['◐', '#7fd4ff', 'Preview, not saved'], stale: ['↻', '#f0c050', 'Out of date'],
+  none_fits: ['✕', '#ff8a7a', 'No design fits'], none: ['○', '#8a949e', 'No design']};
+function stateOf(s) {
+  if (typeof WHY !== 'undefined' && WHY && WHY.sid === s.id && !WHY.busy) return 'none_fits';
+  if (typeof DZ !== 'undefined' && DZ && DZ.sid === s.id && !DZ.saved) return 'preview';
+  const d = s.design;
+  return !d ? 'none' : d.stale || s.hinge_stale ? 'stale' : 'saved';
+}
+const markHtml = s => { const [ch, col, t] = MARKS[stateOf(s)]; return `<span class="mk" style="color:${col}" title="${t}">${ch}</span>`; };
 
 let JOB = '';                    // the open project's name ('' for a plain survey file)
 const AFTER_SECS = [];           // parts added by later scripts, run in order after a good reply: drains, totals/lock/features, report, panel, 3D
@@ -702,10 +714,10 @@ function setSecsBase(r) {
 function renderList() {
   // Job list row: name, method, state, and a tick when the design is saved and up to date
   const MNAME = {bestfit: 'Best fit', plane: 'Slopes', lp: 'Variable', drain: 'Drain'};
-  $('secs').innerHTML = SECS.map(s => { const d = s.design, ok = d && !d.stale && !s.hinge_stale;
+  $("secs").innerHTML = SECS.map(s => { const d = s.design;
     const st = !d ? 'no design' : d.stale ? '<span class="od">out of date</span>' : s.hinge_stale ? '<span class="od">join out of date</span>' : '';
     return `<div class="sec ${s.id === selId ? 'sel' : ''}" data-id="${s.id}" title="Pick ${esc(s.name)}">` +
-      `<span class="st">${s.locked ? '🔒 ' : ''}${ok ? '<span class="ok" title="Saved">✓</span>' : ''}</span><b>${esc(s.name)}</b>` +
+      `<span class="st">${s.locked ? '🔒 ' : ''}${markHtml(s)}</span><b>${esc(s.name)}</b>` +
       `<span>${d ? MNAME[d.method] || d.method : 'Natural'}${st ? ' · ' + st : ''} · ${s.ha} ha` +
       `${(s.overlaps || []).length ? ` · <span class="od" title="${esc(ovText(s))}">overlaps ${esc(s.overlaps.map(o => o.name).join(', '))}</span>` : ''}</span></div>`; }).join('');
   $('nosecs').style.display = SECS.length ? 'none' : 'block';
@@ -786,7 +798,10 @@ function drawSections() {
     ctx.strokeStyle = on ? '#f0c050' : 'rgba(255,255,255,.85)'; ctx.lineWidth = on ? 2.5 : 1.5; ctx.stroke();
     const cx = c.reduce((a, p) => a + p[0], 0) / c.length, cy = c.reduce((a, p) => a + p[1], 0) / c.length;
     ctx.font = '600 12px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+    const [mch, mcol] = MARKS[stateOf(s)], lw = ctx.measureText(s.name).width;
     ctx.strokeText(s.name, sx(cx), sy(cy)); ctx.fillStyle = '#fff'; ctx.fillText(s.name, sx(cx), sy(cy));
+    ctx.font = '700 11px -apple-system, sans-serif'; ctx.textAlign = 'left';
+    ctx.strokeText(mch, sx(cx) + lw / 2 + 3, sy(cy)); ctx.fillStyle = mcol; ctx.fillText(mch, sx(cx) + lw / 2 + 3, sy(cy));
     if (on && !drawPts) {
       c.forEach(([x, y], i) => {
         const [x2, y2] = c[(i + 1) % c.length];
@@ -2397,8 +2412,31 @@ function readyHead() {   // "Ready: 5 of 6", ✓ only when every section and dra
   const [n, of] = READY;
   $('readyN').innerHTML = of ? `Ready: ${n} of ${of}` + (n === of && !PLEFT.length ? ' <span style="color:#6fd08c">✓</span>' : '') : '';
 }
+let RE_BUSY = false;
+const staleSecs = () => SECS.filter(s => s.design && (s.design.stale || s.hinge_stale) && !s.locked)
+  .sort((a, b) => (b.design.work?.hinge?.length ? 1 : 0) - (a.design.work?.hinge?.length ? 1 : 0));   // joined to a locked one first
+function renderReAll() {
+  const n = staleSecs().length;
+  $('reRow').style.display = n || RE_BUSY ? 'flex' : 'none';
+  if (!RE_BUSY) { $('bReAll').textContent = `↻ Re-solve ${n} out of date`; $('bReAll').disabled = false; $('reHint').textContent = ''; }
+}
+$('bReAll').onclick = async () => {
+  const todo = staleSecs(); if (!todo.length || RE_BUSY) return;
+  RE_BUSY = true; $('bReAll').disabled = true; const bad = [], t0 = performance.now();
+  for (let i = 0; i < todo.length; i++) {
+    const s = SECS.find(x => x.id === todo[i].id) || todo[i];
+    $('reHint').textContent = `${i + 1} of ${todo.length}: ${s.name}…`;
+    const r = await pywebview.api.design(s.id, s.design, true);
+    if (!r.ok) bad.push(`${s.name} (${r.msg.split('.')[0]})`);
+    setSecs(await pywebview.api.sections());
+  }
+  RE_BUSY = false; renderReAll();
+  $('reHint').textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s` + (bad.length ? ` · ✕ ${bad.join(', ')}` : '');
+  if (selId) loadDesign();
+};
 function renderReady() {
-  const link = (k, id, name, why) => `<a data-k="${k}" data-id="${id}">${esc(name)}</a> <span class="od">${why}</span>`;
+  renderReAll();
+  const link = (k, id, name, why) => `${k === 's' ? markHtml(SECS.find(x => x.id === id)) + ' ' : ''}<a data-k="${k}" data-id="${id}">${esc(name)}</a> <span class="od">${why}</span>`;
   const notSec = SECS.map(s => { const d = s.design;
     const why = !d ? 'no design' : d.stale ? 'out of date' : s.hinge_stale ? 'join out of date' : '';
     return why && [s, why]; }).filter(Boolean);
