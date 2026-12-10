@@ -18,18 +18,30 @@ class Log:
     def __init__(self, project_dir: Path):
         self.path = Path(project_dir) / "history" / "events.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._key, self._ev = None, []
+        self.replays = None          # sections.py keeps its replay here (states after every event)
 
     def events(self) -> list[dict]:
+        """Every event, oldest first. Read again only when the file changed (size or time): each action
+        asks many times. The list is a copy; treat the events in it as read-only."""
         if not self.path.exists():
+            self._key, self._ev = None, []
             return []
-        out = []
-        for line in self.path.read_text().splitlines():
-            if line.strip():
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    break                     # a half-written last line after a crash: ignore it
-        return out
+        st = self.path.stat()
+        key = (st.st_size, st.st_mtime_ns)
+        if key != self._key:
+            out = []
+            for line in self.path.read_text().splitlines():
+                if line.strip():
+                    try:
+                        out.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        break                     # a half-written last line after a crash: ignore it
+            self._key, self._ev = key, out
+        return list(self._ev)
+
+    def count(self) -> int:
+        return len(self.events())
 
     def append(self, kind: str, target: str | None, data: dict, label: str) -> dict:
         ev = self.events()

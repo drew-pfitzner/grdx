@@ -107,7 +107,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   `#Field` (one ring round each section's band) and test again.
 
 ### B. Speed and tidy code (no change to any design)
-- [ ] **S1. Replay once per event.** `Log.events()` cached on the log file's size/mtime; `replay_all`
+- [x] **S1. Replay once per event.** `Log.events()` cached on the log file's size/mtime; `replay_all`
   cached on the event count, and applying a new event copies only the touched item, not the whole job.
   `all()`, `features()`, `drains()` share one replay. Targets on WPN: `sections()` < 0.15 s, S3
   preview ≤ 2.7 s. Timeline / restore / undo tests unchanged.
@@ -154,3 +154,7 @@ is about changing it. Say in the handover note which saved designs changed and b
 TIN vs design grid at 1 m, ponds on the exported design, overlap areas, saved ratios, timings with
 cProfile. Findings are at the top of this file; plan 4 is now `docs/archive/PLAN-v4.md`.
 Files: docs/PLAN.md, docs/archive/PLAN-v4.md.
+
+**S1 replay once per event (2026-12-10).** `Log.events()` re-reads the file only when its size/mtime changed (returns a list copy). `replay_all(events, start)` carries on from a cached replay, and states share unchanged items: `_apply` copies an item before changing it (copy on write), not the whole job per event. `Sections._replay()` keeps it on `log.replays`; `all/features/drains/state_at` return deep copies, so callers may still change what they get.
+WPN: `sections()` 0.91 → 0.27 s cold, 0.012 s warm; S3 preview 4.35 → 2.43 s; state identical to a full replay (22 items). Tests 94 pass (`lpx` old).
+Gotcha: states from `_replay()` are shared; never change them in place. Files: grdx/history.py, grdx/sections.py, docs/PLAN.md.

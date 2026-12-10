@@ -38,7 +38,11 @@ JOB_KINDS = {"restore.job", "undo", "redo"}
 
 
 def _apply(s: dict, ev: dict) -> None:
+    """Apply one event to state s (a fresh top-level dict). Items are shared with earlier states, so an
+    item is copied before it changes (copy on write): replay costs one item per event, not the whole job."""
     k, t, d = ev["kind"], ev.get("target"), ev.get("data", {})
+    if t in s and k not in ("section.add", "drain.add", "feature.add"):
+        s[t] = dict(s[t])
     if k == "section.add":
         s[t] = {"id": t, "name": d["name"], "coords": d["coords"], "source": d.get("source", "drawn")}
         if d.get("design"):                    # step 7a: a pond fix adds the outline and its design as one event
@@ -59,6 +63,7 @@ def _apply(s: dict, ev: dict) -> None:
             dr = d.pop("_drain", None)           # 12b: the drain floor solved with it, in the same event
             s[t]["design"] = d
             if dr and dr.get("id") in s:
+                s[dr["id"]] = dict(s[dr["id"]])
                 s[dr["id"]]["invert"] = copy.deepcopy(dr["invert"])
                 if dr.get("stats"):
                     s[dr["id"]]["stats"] = copy.deepcopy(dr["stats"])
@@ -85,22 +90,24 @@ def _apply(s: dict, ev: dict) -> None:
         s[t]["seq"] = ev["seq"]
 
 
-def replay_all(events: list[dict]) -> tuple[list[dict], list[set]]:
+def replay_all(events: list[dict], start: tuple | None = None) -> tuple[list[dict], list[set]]:
     """State and greyed-event set after every event: index 0 = empty job, index i = after seq i.
 
     A restore copies an earlier state (whole job, or one section) and is itself an event, so it can be
     undone. Events between the restored point and the restore are greyed: kept, but not in effect.
+    States share their unchanged items (see _apply): treat them as read-only, copy before changing.
+    start = (states, greys) of the first events already replayed: carry on from there.
     """
-    states: list[dict] = [{}]
-    greys: list[set] = [set()]
-    by_seq: dict[int, dict] = {}
-    for ev in events:
+    states: list[dict] = [{}] if start is None else list(start[0])
+    greys: list[set] = [set()] if start is None else list(start[1])
+    by_seq: dict[int, dict] = {e["seq"]: e for e in events[:len(states) - 1]}
+    for ev in events[len(states) - 1:]:
         k, t, d, seq = ev["kind"], ev.get("target"), ev.get("data", {}), ev["seq"]
         by_seq[seq] = ev
-        s, g = copy.deepcopy(states[-1]), set(greys[-1])
+        s, g = dict(states[-1]), set(greys[-1])
         if k in JOB_KINDS:
             to = int(d["to_seq"])
-            s, g = copy.deepcopy(states[to]), set(greys[to])
+            s, g = dict(states[to]), set(greys[to])
             g |= {q for q, e in by_seq.items() if to < q < seq and e["kind"] not in NOTE_KINDS}
         elif k == "restore.section":
             to = int(d["to_seq"])
@@ -108,7 +115,7 @@ def replay_all(events: list[dict]) -> tuple[list[dict], list[set]]:
             if old is None:
                 s.pop(t, None)
             else:
-                s[t] = copy.deepcopy(old)      # an existing key keeps its place in the list
+                s[t] = old                     # an existing key keeps its place in the list
             mine = {q for q, e in by_seq.items() if e.get("target") == t and e["kind"] not in NOTE_KINDS}
             g = (g - mine) | (greys[to] & mine) | {q for q in mine if to < q < seq}
         else:
@@ -144,12 +151,27 @@ class Sections:
         self.log = Log(self.dir)
         _design.STORE = self.dir / "history" / "grids"     # variable-slope heights of this project
 
+    def _replay(self, ev: list[dict] | None = None) -> tuple[list[dict], list[set]]:
+        """replay_all of the log, kept on the log and carried on when events are added (the log only grows)."""
+        ev = self.log.events() if ev is None else ev
+        c = self.log.replays
+        if c and c[0] == len(ev) and (not ev or c[1] == ev[-1]["seq"]):
+            return c[2]
+        start = c[2] if c and c[0] < len(ev) and c[0] and ev[c[0] - 1]["seq"] == c[1] else None
+        r = replay_all(ev, start)
+        self.log.replays = (len(ev), ev[-1]["seq"] if ev else 0, r)
+        return r
+
+    def _now(self, kind) -> dict[str, dict]:
+        """The current items of one kind, as copies the caller may change."""
+        return {k: copy.deepcopy(v) for k, v in self._replay()[0][-1].items() if v.get("kind") == kind}
+
     def all(self) -> dict[str, dict]:
         """Sections only (drains and features live in the same state, marked by kind)."""
-        return {k: v for k, v in replay(self.log.events()).items() if v.get("kind") is None}
+        return self._now(None)
 
     def features(self) -> dict[str, dict]:
-        return {k: v for k, v in replay(self.log.events()).items() if v.get("kind") == "feature"}
+        return self._now("feature")
 
     # ---------- Section workflow (step 7) ----------
     def lock(self, sid: str, locked: bool) -> None:
@@ -192,7 +214,7 @@ class Sections:
         return s
 
     def drains(self) -> dict[str, dict]:
-        return {k: v for k, v in replay(self.log.events()).items() if v.get("kind") == "drain"}
+        return self._now("drain")
 
     # ---------- Drains (step 6c) ----------
     def add_drain(self, rec: dict) -> str:
@@ -293,8 +315,7 @@ class Sections:
 
     # ---------- Timeline (step 4b) ----------
     def restore_section(self, sid: str, seq: int) -> None:
-        ev = self.log.events()
-        states = replay_all(ev)[0]
+        states = self._replay()[0]
         seq = int(seq)
         if not 0 <= seq < len(states):
             raise ValueError(f"No event {seq}")
@@ -341,7 +362,7 @@ class Sections:
     def timeline(self) -> dict:
         """Every event with its lane, whether it's still in effect, and the section stats after it."""
         ev = self.log.events()
-        states, greys = replay_all(ev)
+        states, greys = self._replay(ev)
         marks: dict[int, str] = {}
         for e in ev:
             if e["kind"] == "bookmark":
@@ -363,9 +384,9 @@ class Sections:
         return {"events": out, "lanes": lanes, "can_undo": bool(done), "can_redo": bool(undone)}
 
     def state_at(self, seq: int, drains: bool = False) -> dict[str, dict]:
-        states = replay_all(self.log.events())[0]
+        states = self._replay()[0]
         st = states[max(0, min(int(seq), len(states) - 1))]
-        return {k: v for k, v in st.items() if v.get("kind") == ("drain" if drains else None)}
+        return {k: copy.deepcopy(v) for k, v in st.items() if v.get("kind") == ("drain" if drains else None)}
 
     def import_fields(self, fields: dict[str, np.ndarray], source: str) -> list[str]:
         """EziGrade #Field polygons. A field already imported from the same file is skipped."""
