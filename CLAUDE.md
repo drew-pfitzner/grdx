@@ -15,6 +15,11 @@ Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`,
 
 For a bug report instead of a step: skip PLAN.md and the handover note. Fix it, test on WPN, commit.
 
+**Reload the app after every code change** (step or bug fix, any `.py` or `ui/` file). The app carries
+its own copy of the code, so Drew sees nothing new until it's rebuilt:
+`./build_app.sh && ~/Applications/GRDX.app/Contents/MacOS/GRDX selftest && open ~/Applications/GRDX.app`
+(the build quits the running app first). Tell Drew it has reloaded.
+
 ## Keep context low
 - Don't re-research the manuals or re-decode the file formats. The findings are in `docs/archive/PLAN-v1.md`
   ("What the files tell us").
