@@ -963,6 +963,9 @@ cv.addEventListener('mousedown', e => {
   }
   drag = {x: e.clientX, y: e.clientY}; cv.classList.add('drag');
 });
+// Let go of a pan on every mouseup, first: the drain and feature pickers below stop the mouseup
+// when a click picks one, and the pan used to stay stuck on (the map followed the mouse).
+addEventListener('mouseup', () => { drag = null; cv.classList.remove('drag'); }, true);
 addEventListener('mouseup', e => {
   const click = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4;
   downAt = null;
