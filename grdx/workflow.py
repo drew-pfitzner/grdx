@@ -150,9 +150,13 @@ def totals(sections: list[dict], drains: list[dict] | None = None, blends: dict 
             cut += b["cut_m3"]
             fill += b["fill_m3"]
             need += r * b["fill_m3"]
-        borrow += (rec.get("work") or {}).get("borrow_m3", 0)
-        imp += float(rec.get("import_m3") or 0)
+        bw = (rec.get("work") or {}).get("borrow_m3", 0)
+        im = float(rec.get("import_m3") or 0)
+        borrow += bw
+        imp += im
         rows.append({"id": s["id"], "name": s["name"], "ha": st["ha"], "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"],
+                     "ratio": r, "blend_cut_m3": b["cut_m3"] if b else 0, "blend_fill_m3": b["fill_m3"] if b else 0,
+                     "borrow_m3": bw, "import_m3": im,
                      "locked": bool(s.get("locked")), "stale": bool(rec.get("stale")),
                      "hinge_stale": bool(s.get("hinge_stale"))})
     short = need - cut                      # > 0: the fill needs more bank m³ than the cut gives

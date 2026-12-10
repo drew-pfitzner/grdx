@@ -186,6 +186,10 @@
   #padTot { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; font-size:12px;
             border:1px solid var(--line); border-radius:8px; padding:6px 9px; }
   #padTot span { color:var(--dim); } #padTot .t { grid-column:1 / 3; color:var(--text); font-weight:600; }
+  #padTot .t a { float:right; font-weight:400; font-size:11px; color:var(--dim); cursor:pointer; }
+  #padTot .t a:hover { color:var(--text); }
+  #padTot .tp { grid-column:1 / 3; display:flex; flex-wrap:wrap; gap:4px; margin:3px 0 5px; }
+  #padTot .tp button { font-size:11px; padding:2px 7px; opacity:.5; } #padTot .tp button.on { opacity:1; }
   .sec .lk { float:right; font-size:11px; color:#f0c050; } .sec .js { color:#f0c050 !important; }
   #design.locked .seg, #design.locked .ctl, #design.locked #lpBox, #design.locked #drainBox, #design.locked #resetRow,
   #design.locked #bStat, #design.locked #whyBox { display:none !important; }
@@ -309,10 +313,7 @@
 
 <div class="card" id="hover"></div>
 <div class="card" id="v3bar">
-  <span class="seg" id="v3Show" title="Which ground to show"><button data-v="fin" class="on" title="The finished ground: every design, blend and drain in place">Finished</button><button data-v="nat" title="The ground as surveyed">Natural</button><button data-v="both" title="Finished, with natural as a see-through skin over it">Both</button></span>
-  <span class="seg" id="v3Col" title="How to colour it"><button data-c="h" class="on">Height</button><button data-c="cf" title="Red = cut, blue = fill, grey = not touched">Cut/fill</button></span>
   <label class="hint" title="Stretch heights so small steps show. ×1 = true">Stretch ×<input type="range" id="v3Ex" min="1" max="50" step="1" value="10"><b id="v3ExN">10</b></label>
-  <span class="seg" id="v3Area" title="How much ground to show"><button data-a="sec" title="The selected section and the ground round it, in more detail">Section</button><button data-a="job">Whole job</button></span>
   <button id="v3Wat" title="Flow lines and ponds on the ground shown (lines and pond depth as set in Water)">💧 Water</button>
   <button id="v3Rain" title="Rain on the ground shown: set a storm and watch where it runs and stands">🌧 Rain</button>
   <button id="v3Low" title="Drop the camera low to look across the ground">Low</button><button id="v3Top" title="Look straight down">Top</button>
@@ -2141,20 +2142,53 @@ renderList = function () {
   _renderList7();
   renderLock();
 };
+// which sections count in the paddock m³ (default all); kept per job on this computer
+let TOT_OFF = new Set(), TOT_PICK = false, TOT_JOB = null;
+function totOff() {
+  const j = typeof JOB === 'string' ? JOB : ''; if (TOT_JOB !== j) { TOT_JOB = j;
+    try { TOT_OFF = new Set(JSON.parse(localStorage.getItem('totOff:' + TOT_JOB) || '[]')); } catch { TOT_OFF = new Set(); } }
+  return TOT_OFF;
+}
+function totSave() { localStorage.setItem('totOff:' + TOT_JOB, JSON.stringify([...TOT_OFF])); }
+function totPicked(t) {                    // the same sums as workflow.totals, over the picked rows only
+  const off = totOff(), rows = t.sections.filter(r => !off.has(r.id));
+  if (rows.length === t.sections.length) return t;
+  let ha = 0, cut = 0, fill = 0, need = 0, borrow = 0, imp = 0;
+  for (const r of rows) {
+    const c = r.cut_m3 + (r.blend_cut_m3 || 0), f = r.fill_m3 + (r.blend_fill_m3 || 0);
+    ha += r.ha; cut += c; fill += f; need += (r.ratio || 1.4) * f; borrow += r.borrow_m3 || 0; imp += r.import_m3 || 0;
+  }
+  let short = need - cut; if (Math.abs(short) < Math.max(10, 0.005 * cut)) short = 0;
+  return {sections: rows, ha: Math.round(ha * 100) / 100, cut_m3: cut, fill_m3: fill, ratio: fill ? cut / fill : null,
+    m3_ha: ha ? cut / ha : 0, bring_in_m3: Math.max(short, 0), take_away_m3: Math.max(-short, 0), borrow_m3: borrow,
+    import_m3: imp, no_design: t.no_design, locked: rows.filter(r => r.locked).length};
+}
 function renderTotals() {
-  const el = $('padTot'), t = TOT;
-  if (!t || !t.sections.length) { el.style.display = 'none'; return; }
+  const el = $('padTot'), T = TOT;
+  if (!T || !T.sections.length) { el.style.display = 'none'; return; }
+  const t = totPicked(T), all = t === T, off = totOff();
   const kv = (k, v) => `<span>${k}</span><div>${v}</div>`;
   const bal = t.bring_in_m3 > 0 ? `<span style="color:#7fb0ff">bring in ${fx(t.bring_in_m3)} m³</span>`
     : t.take_away_m3 > 0 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : 'in balance';
-  el.innerHTML = `<div class="t">Paddock · ${t.sections.length} section${t.sections.length > 1 ? 's' : ''} designed` +
-      (t.locked ? ` · ${t.locked} locked` : '') + '</div>' +
+  const n = t.sections.length;
+  el.innerHTML = `<div class="t">Paddock · ${all ? `${n} section${n > 1 ? 's' : ''} designed` : `${n} of ${T.sections.length} sections`}` +
+      (t.locked ? ` · ${t.locked} locked` : '') +
+      `<a id="totPick" title="Pick which sections count in these totals">${TOT_PICK ? 'Done' : all ? 'Pick' : 'Pick ·'}</a></div>` +
+    (TOT_PICK ? `<div class="tp">${T.sections.map(r => `<button data-id="${esc(r.id)}" class="${off.has(r.id) ? '' : 'on'}">${esc(r.name)}</button>`).join('')}` +
+      `<button data-all="1" title="Count every section">All</button></div>` : '') +
     kv('Area', `${t.ha} ha`) + kv('Cut / fill', `<b style="color:#ff8a7a">${fx(t.cut_m3)}</b> / <b style="color:#7fb0ff">${fx(t.fill_m3)}</b> m³`) +
     kv('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + kv('Per ha', `${fx(t.m3_ha)} m³`) + kv('Balance', bal) +
     (t.borrow_m3 ? kv('Borrow', `${fx(t.borrow_m3)} m³`) : '') +
     (t.import_m3 ? kv('Import set', `${t.import_m3 > 0 ? '+' : ''}${fx(t.import_m3)} m³`) : '') +
-    (t.no_design.length ? kv('No design', esc(t.no_design.join(', '))) : '');
+    (all && t.no_design.length ? kv('No design', esc(t.no_design.join(', '))) : '');
   el.style.display = 'grid';
+  $('totPick').onclick = () => { TOT_PICK = !TOT_PICK; renderTotals(); };
+  el.querySelectorAll('.tp button').forEach(b => b.onclick = () => {
+    if (b.dataset.all) TOT_OFF.clear();
+    else if (TOT_OFF.has(b.dataset.id)) TOT_OFF.delete(b.dataset.id);
+    else if (T.sections.length - TOT_OFF.size > 1) TOT_OFF.add(b.dataset.id);   // keep at least one
+    totSave(); renderTotals();
+  });
 }
 function renderLock() {
   const s = sel(); if (!s) return;
@@ -3002,7 +3036,7 @@ function v3Init() {
 async function v3Load() {                         // ask Python for the heights (cached there until the next event)
   if (!V3.on) return;
   if (V3.busy) { V3.again = true; return; }
-  const sid = V3.area === 'sec' && selId ? selId : null;
+  const sid = null;                               // always the whole job
   V3.busy = true; $('v3Info').textContent = 'Loading the 3D ground…';
   const r = await pywebview.api.view3d(sid);
   V3.busy = false;
@@ -3385,22 +3419,24 @@ addEventListener('keydown', e => { if (e.key === ' ' && V3.on && V3.R && !/INPUT
 function v3Open(on) {
   V3.on = on; document.body.classList.toggle('v3', on); $('b3d').classList.toggle('on', on);
   if (!on) { draw(); return; }
-  v3Btns();
+  v3FromMap(); v3Btns();
   if (!v3Init()) { V3.on = false; document.body.classList.remove('v3'); $('b3d').classList.remove('on'); return; }
   v3Load();
 }
 function v3Btns() {
-  document.querySelectorAll('#v3Show button').forEach(b => b.classList.toggle('on', b.dataset.v === V3.show));
-  document.querySelectorAll('#v3Col button').forEach(b => b.classList.toggle('on', b.dataset.c === V3.col));
-  document.querySelectorAll('#v3Area button').forEach(b => b.classList.toggle('on', b.dataset.a === V3.area));
   $('v3ExN').textContent = V3.ex; $('v3Wat').classList.toggle('on', V3.water);
 }
 $('b3d').onclick = () => v3Open(!V3.on);
-document.querySelectorAll('#v3Show button').forEach(b => b.onclick = () => { V3.show = b.dataset.v; v3Btns();
-  if (V3.R && (V3.show === 'nat') !== (V3.R.on === 'natural')) v3RainClear(`Rain was run on the ${V3.R.on === 'natural' ? 'natural' : 'finished'} ground: Run again for this one.`); if (V3.data) { v3Geom(); v3Colours(); v3Draw(); if (V3.water) v3Water(); } });
+// the top bar's Natural / Design / Difference drives the 3D too: natural ground, finished ground, or cut/fill
+function v3FromMap() {
+  const show = MAPV === 'natural' ? 'nat' : 'fin', col = MAPV === 'diff' ? 'cf' : 'h';
+  if (show === V3.show && col === V3.col) return false;
+  V3.show = show; V3.col = col; return true;
+}
+{ const _smv = setMapView; setMapView = function (v) { _smv(v); if (v3FromMap() && V3.on) v3ShowChanged(); }; }
+function v3ShowChanged() {
+  if (V3.R && (V3.show === 'nat') !== (V3.R.on === 'natural')) v3RainClear(`Rain was run on the ${V3.R.on === 'natural' ? 'natural' : 'finished'} ground: Run again for this one.`); if (V3.data) { v3Geom(); v3Colours(); v3Info(null); v3Draw(); if (V3.water) v3Water(); } }
 $('v3Wat').onclick = () => { V3.water = !V3.water; v3Btns(); v3Water(); };
-document.querySelectorAll('#v3Col button').forEach(b => b.onclick = () => { V3.col = b.dataset.c; v3Btns(); if (V3.data) { v3Colours(); v3Info(null); v3Draw(); } });
-document.querySelectorAll('#v3Area button').forEach(b => b.onclick = () => { V3.area = b.dataset.a; v3Btns(); v3Load(); });
 $('v3Ex').oninput = () => { V3.ex = +$('v3Ex').value; v3Btns(); if (V3.data) { v3Geom(); v3Draw(); } };
 $('v3Low').onclick = () => { V3.cam.el = 5; v3Draw(); };
 $('v3Top').onclick = () => { V3.cam.el = 89; v3Draw(); };
@@ -3424,7 +3460,6 @@ $('v3Top').onclick = () => { V3.cam.el = 89; v3Draw(); };
   cv.addEventListener('dblclick', () => { if (V3.data) { v3Reset(); v3Draw(); } });
   addEventListener('resize', () => V3.on && v3Redraw());
   addEventListener('keydown', e => { if (e.key === 'Escape' && V3.on && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) v3Open(false); });
-  setInterval(() => { if (V3.on && !V3.busy && V3.area === 'sec' && (selId || null) !== V3.sid) v3Load(); }, 500);
 })();
 { const _ss = setSecs; setSecs = function (r) { const ok = _ss(r); if (V3.on) v3Load(); return ok; }; }
 { const _ld = loadDrains; loadDrains = async function (...a) { const out = await _ld(...a); if (V3.on) v3Load(); return out; }; }
