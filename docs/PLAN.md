@@ -123,7 +123,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   Chrome run of the U1–U7 checks, same events; all tests pass; selftest.
 
 ### C. Screen
-- [ ] **C1. Contours (Drew, 2026-12-10).** A Contours button in the view group with a step picker
+- [x] **C1. Contours (Drew, 2026-12-10).** A Contours button in the view group with a step picker
   (0.05 · 0.1 · 0.25 · 0.5 · 1 m, or type one) and a heavier line every 5th, labelled with the height.
   Follows Natural / Design / Difference (Difference = cut/fill lines, 0 drawn bold). Api sends one height
   grid per view (cached per event, from the same ground as the relief); the lines are worked out in the
@@ -198,3 +198,9 @@ unchanged. S3 has no design on the 20 m (or 10 m) preview grid, so dragging ther
 falls back to its own grid (`FINE_PREV`), 3.8 s. Target < 1 s on S3 missed: one 5 m HiGHS solve is 2.1 s. Others
 0.1–0.25 s. Skipping the 20 m width pass was tried and dropped: it moves full designs up to 10 cm for 0.1 s.
 Files: app.py, ui/app.html.
+
+**C1 (2026-12-10).** "〰 Contours ▾" pop (Off · 0.05 · 0.1 · 0.25 · 0.5 · 1 m, or type one). `Api.contours()` = the
+3D view's whole-survey grid (~5 m, nat + finished, cached per event, 0.6 s); `ctLevel` (marching squares) in the
+page, painted with `layer()`: step change 4–21 ms. Every 5th line heavier + labelled; Difference = red cut / blue fill,
+0 bold (|dz| < 5 mm counts as 0). Also in 3D (on the ground shown) and a KML folder (`grdx/contour.py`, the export step).
+Files: grdx/contour.py, grdx/export.py, app.py, ui/app.html, tests/test_contour.py.

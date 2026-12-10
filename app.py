@@ -34,6 +34,7 @@ from grdx.surface import inside, on_survey
 from grdx import blend
 from grdx import inflow
 from grdx import fieldcheck
+from grdx import contour
 
 UI = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "ui" / "app.html"
 READABLE = (".path", ".ezigrade", ".cdsdat")
@@ -1150,8 +1151,9 @@ class Api:
         job["tris"] = export.tin(job["e"], job["n"], max_edge)
         return job, secs, [r for r, _ in drs], cells, skipped
 
-    def export(self, kinds=("ezigrade",)):
-        """Write the chosen files to <project>/exports/. kinds: ezigrade, csv, landxml, kml, geojson."""
+    def export(self, kinds=("ezigrade",), contour_step=0.25):
+        """Write the chosen files to <project>/exports/. kinds: ezigrade, csv, landxml, kml, geojson.
+        contour_step: m between the finished-ground contours in the KML (C1)."""
         try:
             if not self.secs:
                 raise RuntimeError("Open a project first")
@@ -1176,7 +1178,8 @@ class Api:
                 elif k == "kml":
                     cl = [{"e": c["g"].e[c["g"].mask], "n": c["g"].n[c["g"].mask],
                            "dz": (c["g"].z - c["d"])[c["g"].mask], "spacing": c["g"].spacing, "bearing": c["g"].bearing} for c in cells]
-                    out.append(export.write_kml(base.with_suffix(".kml"), secs, drs, cl, self.dir.name))
+                    out.append(export.write_kml(base.with_suffix(".kml"), secs, drs, cl, self.dir.name,
+                                                contours=self._kml_contours(float(contour_step or 0.25))))
                 else:
                     raise ValueError(f"Unknown export {k}")
             return {"ok": True, "paths": [str(p) for p in out], "points": len(job["e"]), "triangles": len(job["tris"]),
@@ -1339,6 +1342,27 @@ class Api:
             return out
         except Exception as e:
             return _err(e)
+
+    def contours(self):
+        """C1: natural and finished heights on one north-up grid over the survey (the 3D view's grid at about
+        5 m); the page works out the lines, so a new step needs no call. Cached per event."""
+        return self.view3d(None, 400_000)
+
+    def _kml_contours(self, step):
+        """Finished-ground contours as [(level, major, [(E, N) …])] for the KML (every 5th is major)."""
+        r = self.contours()
+        if not r.get("ok"):
+            return []
+        import base64
+        Z = np.frombuffer(base64.b64decode(r["fin"]), "<f4").astype(float).reshape(r["ny"], r["nx"])
+        x0, y0 = r["x0"] + self.surf.e0, r["y0"] + self.surf.n0
+        out = []
+        for lv in contour.levels(np.nanmin(Z), np.nanmax(Z), step):
+            major = abs(lv / (5 * step) - round(lv / (5 * step))) < 1e-6
+            for ln in contour.lines(contour.segments(Z, x0, y0, r["spacing"], lv)):
+                if len(ln) >= 3:
+                    out.append((float(lv), major, ln))
+        return out
 
     def _area3d(self, sid):
         """The 3D view's box (E, N): the section out 60 m past its blend, or the whole survey."""

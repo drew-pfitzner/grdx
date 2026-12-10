@@ -272,6 +272,7 @@
   <span id="mapV" class="seg" title="Which ground the map and the water show">
     <button data-v="natural" class="on" title="The ground as surveyed">Natural</button><button data-v="design" title="The finished ground: every designed section and drain in place, with hill-shade">Design</button><button data-v="diff" title="Design minus natural: red = cut, blue = fill, grey = not touched">Difference</button></span>
   <button id="bProf" title="Draw a line across the map to see natural and design along it">📈 Profile</button>
+  <button id="bCt" data-pop="ctPop" title="Contour lines on the ground the map shows (Natural, Design, or cut/fill lines on Difference)">〰 Contours ▾</button>
   <button id="bSurf" title="Fill the survey with its own triangles, coloured by height and hill-shaded so rises and gullies stand out (natural ground)">⛰ Surface</button>
   <button id="bSat" title="Satellite picture under the survey (needs internet)">🛰 Satellite</button>
   <span id="satNote" style="display:none">Imagery © Esri</span>
@@ -288,6 +289,13 @@
     <select id="ezSel"></select></label>
   <label><b>Survey</b><small>Which survey the job is on</small>
     <select id="src"></select></label>
+</div>
+<div class="card pop" id="ctPop">
+  <b>Contours</b>
+  <span class="seg" id="ctSteps"><button data-s="0">Off</button><button data-s="0.05">0.05</button><button data-s="0.1">0.1</button><button data-s="0.25">0.25</button><button data-s="0.5">0.5</button><button data-s="1">1 m</button></span>
+  <div class="wset"><span>Every <input type="number" id="ctStep" min="0.01" step="0.01" style="width:58px" title="Your own step"> m</span></div>
+  <div class="hint">Every 5th line is heavier, with its height. On Difference: red = cut, blue = fill, white = 0.</div>
+  <div class="hint" id="ctSum"></div>
 </div>
 <div class="card pop" id="watPop">
   <b id="wHead">Water on natural</b>
@@ -603,7 +611,7 @@ function drawNow() {
       g.fillRect(px - dot / 2, py - dot / 2, dot, dot);
     }
   }, typeof SAT_ON !== 'undefined' && SAT_ON ? 0.55 : 1);
-  drawGrid();
+  drawGrid(); drawContours();
   drawDesign();
   drawWhy();
   drawWater(); drawFChk();
@@ -2462,7 +2470,7 @@ for (const [id, kind] of [['repPdf', 'pdf'], ['repCsv', 'csv']])
 // ---------- Step 8: export ----------
 for (const [id, kinds] of [['expEzi', ['ezigrade']], ['expAll', ['ezigrade', 'csv', 'landxml', 'kml', 'geojson']]])
   $(id).onclick = async () => { flash('Exporting…');
-    const r = await pywebview.api.export(kinds);
+    const r = await pywebview.api.export(kinds, CT.step || 0.25);
     if (!r.ok) { flash(r.msg); return; }
     flash(`Saved ${r.paths.length} file${r.paths.length > 1 ? 's' : ''} to exports/`);
     $('expHint').textContent = `Saved ${r.paths.map(p => p.split('/').pop()).join(', ')} · ${fx(r.points)} points, ${fx(r.triangles)} triangles, ` +
@@ -2804,6 +2812,89 @@ function setMapView(v) {
   if (wFlow || wPond) loadWater();         // ponds follow the map: natural, or the finished ground
 }
 for (const b of document.querySelectorAll('#mapV button')) b.onclick = () => setMapView(b.dataset.v);
+
+// ----- Plan 5 C1: contours. One height grid from Python (natural + finished, ~5 m, cached per event);
+// the lines are worked out here (marching squares), so a new step is instant. -----
+const CT = {step: 0, grid: null, ev: -1, busy: false, lines: null, key: '', L: {}};
+async function ctLoad() {
+  if (!CT.step || CT.busy) return;
+  if (CT.grid && CT.ev === EVN) { ctBuild(); return; }
+  CT.busy = true; $('ctSum').textContent = 'Building…';
+  const r = await pywebview.api.contours(); CT.busy = false;
+  if (!r.ok) { flash(r.msg); return; }
+  const f32 = b => new Float32Array(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer);
+  const nat = f32(r.nat), fin = f32(r.fin), dif = new Float32Array(nat.length);
+  for (let i = 0; i < nat.length; i++) { const v = fin[i] - nat[i]; dif[i] = Math.abs(v) < 0.005 ? 0 : v; }   // untouched = 0
+  CT.grid = {...r, natural: nat, design: fin, diff: dif}; CT.ev = EVN; CT.lines = null;
+  ctBuild();
+}
+function ctLevel(Z, nx, ny, x0, y0, sp, step) {   // marching squares, all levels in one pass → {level index: [x1,y1,x2,y2,…]}
+  const out = new Map();
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const k = j * nx + i, a = Z[k], b = Z[k + 1], c = Z[k + nx + 1], d = Z[k + nx];
+    if (!(a === a && b === b && c === c && d === d)) continue;          // NaN: off the survey
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    for (let n = Math.ceil(lo / step); n * step <= hi; n++) {
+      const v = n * step, code = (a > v) | (b > v) << 1 | (c > v) << 2 | (d > v) << 3;
+      if (!code || code === 15) continue;
+      const X = x0 + i * sp, Y = y0 + j * sp, t = (p, q) => q === p ? 0.5 : (v - p) / (q - p);
+      const E = [[X + t(a, b) * sp, Y], [X + sp, Y + t(b, c) * sp], [X + t(d, c) * sp, Y + sp], [X, Y + t(a, d) * sp]];
+      const P = CT_CASES[code]; let arr = out.get(n); if (!arr) out.set(n, arr = []);
+      for (let m = 0; m < P.length; m += 2) arr.push(E[P[m]][0], E[P[m]][1], E[P[m + 1]][0], E[P[m + 1]][1]);
+    }
+  }
+  return out;
+}
+const CT_CASES = {1: [3, 0], 2: [0, 1], 3: [3, 1], 4: [1, 2], 5: [3, 0, 1, 2], 6: [0, 2], 7: [3, 2], 8: [2, 3], 9: [2, 0],
+  10: [0, 1, 2, 3], 11: [2, 1], 12: [1, 3], 13: [1, 0], 14: [0, 3]};
+function ctBuild() {
+  const G = CT.grid; if (!G || !CT.step) return;
+  const key = `${CT.step}|${MAPV}|${CT.ev}`; if (CT.lines && CT.key === key) { draw(); return; }
+  const t = performance.now();
+  CT.lines = ctLevel(G[MAPV], G.nx, G.ny, G.x0, G.y0, G.spacing, CT.step); CT.key = key;
+  let n = 0; for (const a of CT.lines.values()) n += a.length / 4;
+  CT.ms = Math.round(performance.now() - t);
+  $('ctSum').textContent = `${CT.lines.size} lines every ${CT.step} m on ${MAPV === 'diff' ? 'cut/fill' : MAPV} · ${G.spacing} m grid · ${CT.ms} ms`;
+  draw(); if (V3.on) v3Lines();
+}
+function drawContours() {
+  if (!CT.step || !CT.lines) return;
+  if (CT.key !== `${CT.step}|${MAPV}|${CT.ev}`) { ctBuild(); return; }
+  layer(CT.L, CT.key, (g, x0, y0, x1, y1) => {
+    const dp = CT.step < 0.1 ? 2 : CT.step < 1 ? 2 : 0, dif = MAPV === 'diff';
+    g.lineJoin = 'round'; g.font = '600 10px -apple-system'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const [n, a] of CT.lines) {
+      const major = n % 5 === 0, zero = dif && n === 0;
+      g.strokeStyle = zero ? 'rgba(255,255,255,.95)' : dif ? (n < 0 ? 'rgba(255,120,100,.8)' : 'rgba(110,170,255,.8)')
+        : major ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.4)';
+      g.lineWidth = zero ? 2.2 : major ? 1.4 : 0.7;
+      g.beginPath();
+      for (let k = 0; k < a.length; k += 4) {
+        const ax = sx(a[k]), ay = sy(a[k + 1]), bx = sx(a[k + 2]), by = sy(a[k + 3]);
+        if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1)) continue;
+        g.moveTo(ax, ay); g.lineTo(bx, by);
+      }
+      g.stroke();
+      if (!major || zero || a.length < 4 * 12) continue;     // a label every ~300 px along the heavy lines
+      const txt = (dif && n > 0 ? '+' : '') + (n * CT.step).toFixed(dp), every = Math.max(12, Math.round(300 / Math.max(1, view.s * CT.grid.spacing)));
+      g.fillStyle = zero ? '#fff' : dif ? g.strokeStyle : '#fff';
+      for (let k = 0; k < a.length; k += 4 * every) {
+        const px = sx((a[k] + a[k + 2]) / 2), py = sy((a[k + 1] + a[k + 3]) / 2);
+        if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+        g.save(); g.strokeStyle = 'rgba(20,24,28,.85)'; g.lineWidth = 3; g.strokeText(txt, px, py); g.restore(); g.fillText(txt, px, py);
+      }
+    }
+  });
+}
+function ctSet(step) {
+  CT.step = +step || 0; CT.lines = null;
+  $('bCt').classList.toggle('on', !!CT.step);
+  for (const b of document.querySelectorAll('#ctSteps button')) b.classList.toggle('on', +b.dataset.s === CT.step);
+  if (CT.step) { $('ctStep').value = CT.step; ctLoad(); } else { $('ctSum').textContent = ''; draw(); if (V3.on) v3Lines(); }
+}
+for (const b of document.querySelectorAll('#ctSteps button')) b.onclick = () => ctSet(b.dataset.s);
+$('ctStep').onchange = () => { const v = +$('ctStep').value; if (v >= 0.01) ctSet(v); };
+AFTER_SECS.push(() => { if (CT.step && CT.ev !== EVN) ctLoad(); });
 // every saved change (solve, edit, drain, pond fix, undo…) reloads the timeline: a new event count means
 // the finished ground moved, so rebuild the design / difference map and its ponds
 const _loadTimeline9c = loadTimeline;
@@ -3364,6 +3455,16 @@ function v3Lines() {                              // outlines and drains draped 
   for (const s of r.sections) (s.id === selId ? sel : oth).push(...strip(s.xy, true));
   for (const d of r.drains) dr.push(...strip(d.xy, false));
   const put = (buf, a) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); return a.length / 3; };
+  const ct = [];                            // C1: contours on the ground shown (natural or finished)
+  const G = CT.grid, C3 = CT.step && G ? ctLevel(G[V3.show === 'nat' ? 'natural' : 'design'], G.nx, G.ny, G.x0, G.y0, G.spacing, CT.step) : null;
+  if (C3)
+    for (const a of C3.values()) for (let k = 0; k < a.length; k += 4) {
+      const h1 = v3H(Z, a[k], a[k + 1]), h2 = v3H(Z, a[k + 2], a[k + 3]);
+      if (Number.isFinite(h1) && Number.isFinite(h2))
+        ct.push(a[k] - r.cx, a[k + 1] - r.cy, (h1 - r.mid) * V3.ex + lift * 0.5, a[k + 2] - r.cx, a[k + 3] - r.cy, (h2 - r.mid) * V3.ex + lift * 0.5);
+    }
+  if (!V3.buf.lineCt) V3.buf.lineCt = gl.createBuffer();
+  V3.nCt = put(V3.buf.lineCt, ct);
   V3.nLine = put(V3.buf.line, oth); V3.nSel = put(V3.buf.lineSel, sel); V3.nDr = put(V3.buf.lineDr, dr);
 }
 function v3Reset() {
@@ -3415,7 +3516,7 @@ function v3Draw() {
   gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.disableVertexAttribArray(L.aNrm); gl.vertexAttrib3f(L.aNrm, 0, 0, 1);
   gl.uniform1f(L.uLit, 0); gl.uniform1f(L.uA, 1);
-  for (const [buf, n, c] of [[B.line, V3.nLine, [0.92, 0.92, 0.92]], [B.lineDr, V3.nDr, [0.3, 0.65, 1]], [B.lineSel, V3.nSel, [0.94, 0.75, 0.31]], [B.rOut, V3.R ? V3.nRO : 0, [0.45, 0.9, 1]]]) {
+  for (const [buf, n, c] of [[B.lineCt || B.line, B.lineCt ? V3.nCt || 0 : 0, [0.55, 0.55, 0.5]], [B.line, V3.nLine, [0.92, 0.92, 0.92]], [B.lineDr, V3.nDr, [0.3, 0.65, 1]], [B.lineSel, V3.nSel, [0.94, 0.75, 0.31]], [B.rOut, V3.R ? V3.nRO : 0, [0.45, 0.9, 1]]]) {
     if (!n) continue;
     attr(L.aPos, buf, 3); gl.uniform4f(L.uTint, c[0], c[1], c[2], 1); gl.drawArrays(gl.LINES, 0, n);
   }

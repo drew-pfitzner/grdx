@@ -241,8 +241,10 @@ CLASSES = [(0.30, 9e9, "Cut > 0.30", "ff2630d6"), (0.15, 0.30, "Cut 0.15–0.30"
            (-9e9, -0.30, "Fill > 0.30", "ffcc6b2b")]
 
 
-def write_kml(path: Path, sections: list[dict], drains: list[dict], cells: list[dict], name: str = "GRDX") -> Path:
-    """Google Earth: cut/fill squares grouped by class, section outlines, drains.
+def write_kml(path: Path, sections: list[dict], drains: list[dict], cells: list[dict], name: str = "GRDX",
+              contours: list | None = None) -> Path:
+    """Google Earth: cut/fill squares grouped by class, section outlines, drains, finished-ground contours
+    (contours = [(level m, major, [(E, N) …])]).
     cells = [{"e","n" (centres), "dz" (natural − design), "spacing", "bearing"}] one per section."""
     out = ['<?xml version="1.0" encoding="UTF-8"?>', '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
            f'<name>{escape(name)}</name>']
@@ -286,6 +288,15 @@ def write_kml(path: Path, sections: list[dict], drains: list[dict], cells: list[
         c = " ".join(f"{a},{b}" for a, b in _ll(d["path"]))
         out.append(f'<Placemark><name>{escape(d.get("name") or "")}</name><styleUrl>#drn</styleUrl>'
                    f'<LineString><coordinates>{c}</coordinates></LineString></Placemark>')
+    if contours:
+        out.append('<Style id="ct"><LineStyle><color>b4ffffff</color><width>1</width></LineStyle></Style>'
+                   '<Style id="ctM"><LineStyle><color>ffffffff</color><width>2</width></LineStyle></Style>')
+        out.append('</Folder><Folder><name>Contours (finished ground)</name>')
+        for lv, major, ln in contours:
+            lon, lat = mga_to_ll(np.asarray(ln)[:, 0], np.asarray(ln)[:, 1])
+            c = " ".join(f"{a:.8f},{b:.8f}" for a, b in zip(lon, lat))
+            out.append(f'<Placemark><name>{lv:.2f} m</name><styleUrl>#{"ctM" if major else "ct"}</styleUrl>'
+                       f'<LineString><coordinates>{c}</coordinates></LineString></Placemark>')
     out.append('</Folder></Document></kml>')
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
