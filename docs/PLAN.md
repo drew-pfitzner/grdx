@@ -79,7 +79,7 @@ test), then the screen. **Rule for every step:** a design that was right stays t
 is about changing it. Say in the handover note which saved designs changed and by how much.
 
 ### A. Right in the field
-- [ ] **F1. Overlaps.** `sections()` finds overlapping pairs (area m²). Job list and the section panel
+- [x] **F1. Overlaps.** `sections()` finds overlapping pairs (area m²). Job list and the section panel
   show "Overlaps S23 by 899 m²". `⋯` gets "Trim to neighbours" (cut this outline back by the neighbours'
   outlines, one `section.edit` event). Drawing or importing a section that overlaps says so in the mode
   card. Volumes in the report count overlap ground once (the section that wins in the export). Test:
@@ -168,3 +168,9 @@ Files: ui/app.html, app.py, grdx/surface.py, grdx/design.py, grdx/channel.py, do
 **F4 small maths fixes (2026-12-10). Half done.** (a) Done: the blend balance stops within max(2 m³, 0.5 %) (was 10 m³). On a WPN copy, re-solving S31 gives 1.317 (saved 1.794, target 1.3) and S19 1.306 (saved 1.263); no other saved design is off by more than the new tolerance. Nothing saved was re-solved.
 (b) Not done: carrying the grade past the last cell centre. Edge grades on WPN reach ~4.7 % between cells (not the 2–4 mm the audit guessed), so outline heights moved up to 17 cm and every blend band changed (S3 blend cut 1,613 → 850 m³), which would leave every saved design off balance until re-solved. The flat half-cell strip makes no ponds on the export (audit check), so it stays. Drew to decide (see Open).
 Files: app.py, docs/PLAN.md.
+
+**F1 (2026-12-10).** `Api._overlaps()` (shapely, cached per event) gives each section its overlap pairs and the
+designed ground a later section covers (`overlap_lost`); report + totals take it off as an "S22 under S23" line.
+Job list, panel and add/import say "overlaps"; ⋯ → ✂ Trim to neighbours (one `section.edit`). WPN now has 5 pairs
+(S25/S33 1,027 m² is new; S22/S23 909); double count was small (−41 cut, −8 fill m³). Trims not done on WPN: Drew's call.
+Files: app.py, grdx/report.py, grdx/workflow.py, ui/app.html, tests/test_report.py, requirements.txt, build_app.sh.

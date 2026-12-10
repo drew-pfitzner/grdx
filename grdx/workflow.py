@@ -150,6 +150,12 @@ def totals(sections: list[dict], drains: list[dict] | None = None, blends: dict 
             cut += b["cut_m3"]
             fill += b["fill_m3"]
             need += r * b["fill_m3"]
+        lo = s.get("overlap_lost")
+        if lo and not rec.get("stale"):      # ground a later section covers: count it once
+            ha -= lo["m2"] / 1e4
+            cut -= lo["cut_m3"]
+            fill -= lo["fill_m3"]
+            need -= r * lo["fill_m3"]
         borrow += (rec.get("work") or {}).get("borrow_m3", 0)
         imp += float(rec.get("import_m3") or 0)
         rows.append({"id": s["id"], "name": s["name"], "ha": st["ha"], "cut_m3": st["cut_m3"], "fill_m3": st["fill_m3"],

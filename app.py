@@ -90,16 +90,90 @@ class Api:
             return {"ok": True, "project": None, "sections": [], "ezigrade": []}
         out = []
         allsec = self.secs.all()
+        ov = self._overlaps()
         fps = {k: workflow.fingerprint(v.get("design")) for k, v in allsec.items() if v.get("locked")}
         for s in allsec.values():
             f = plane_fit(self.surf, s["coords"])
             hs = ((s.get("design") or {}).get("work") or {}).get("hinge", [])
             # a hinge is out of date when the section it joined to was unlocked or changed since
             s = {**s, "hinge_stale": any(fps.get(h["id"]) != h["fp"] for h in hs)}
-            out.append({**s, "ha": round(area_m2(s["coords"]) / 1e4, 2), **f})
+            o = ov.get(s["id"]) or {}
+            out.append({**s, "ha": round(area_m2(s["coords"]) / 1e4, 2), **f,
+                        "overlaps": o.get("pairs", []), "overlap_lost": o.get("lost")})
         ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
         return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out, blends=self._blend_stats()),
                 "events": self._ev()}
+
+    def _overlaps(self):
+        """{section id: {"pairs": [{id, name, m2}], "lost": {...} | None}}. Where two sections overlap, the
+        later one wins in the export (see _ground); "lost" is the designed ground of this section a later
+        designed section covers, so the totals count it once. Cached per event."""
+        key = (self._ev(),)
+        if (hit := self._hit("ovl", key)) is not None:
+            return hit
+        from shapely.geometry import Polygon
+        secs = list(self.secs.all().values())
+        polys = []
+        for s in secs:
+            p = Polygon(s["coords"])
+            polys.append(p if p.is_valid else p.buffer(0))
+        out = {s["id"]: {"pairs": [], "lost": None} for s in secs}
+        for i, a in enumerate(secs):
+            for j in range(i + 1, len(secs)):
+                b = secs[j]
+                if not polys[i].intersects(polys[j]):
+                    continue
+                m2 = polys[i].intersection(polys[j]).area
+                if m2 < 1.0:
+                    continue
+                out[a["id"]]["pairs"].append({"id": b["id"], "name": b["name"], "m2": round(m2)})
+                out[b["id"]]["pairs"].append({"id": a["id"], "name": a["name"], "m2": round(m2)})
+        lay = {L["id"]: L for L in self._layers()}
+        order = [s["id"] for s in secs if s["id"] in lay]
+        for k, sid in enumerate(order):
+            later = [lay[o] for o in order[k + 1:] if any(p["id"] == o for p in out[sid]["pairs"])]
+            if not later:
+                continue
+            L = lay[sid]
+            g, d = L["g"], L["d"]
+            m = g.mask.copy()
+            cov = np.zeros(m.shape, bool)
+            by = []
+            for W in later:
+                c = inside(W["coords"], g.e, g.n) & m
+                if c.any():
+                    cov |= c
+                    by.append(W)
+            if not cov.any():
+                continue
+            a = g.spacing ** 2
+            dz = (g.z - d)[cov]
+            out[sid]["lost"] = {"m2": float(cov.sum() * a), "cut_m3": round(float(np.maximum(dz, 0).sum() * a)),
+                                "fill_m3": round(float(np.maximum(-dz, 0).sum() * a)),
+                                "by": [W["name"] for W in by], "by_id": [W["id"] for W in by]}
+        return self._keep("ovl", key, out)
+
+    def trim_section(self, sid):
+        """Cut this outline back by every section it overlaps (one outline change; the design goes out of date)."""
+        def run():
+            from shapely.geometry import Polygon
+            from shapely.ops import unary_union
+            secs = self.secs.all()
+            me = secs[sid]
+            p = Polygon(me["coords"]).buffer(0)
+            others = [Polygon(secs[o["id"]]["coords"]).buffer(0) for o in self._overlaps()[sid]["pairs"]]
+            if not others:
+                raise RuntimeError(f"{me['name']} overlaps nothing")
+            left = p.difference(unary_union(others))
+            parts = list(getattr(left, "geoms", [left]))
+            parts = [q for q in parts if q.geom_type == "Polygon" and q.area > 1.0]
+            if not parts:
+                raise RuntimeError(f"Nothing of {me['name']} would be left")
+            big = max(parts, key=lambda q: q.area).simplify(0.05)
+            coords = [[round(x, 3), round(y, 3)] for x, y in list(big.exterior.coords)[:-1]]
+            self.secs.edit(sid, coords)
+            return {"m2": round(p.area - big.area), "dropped": len(parts) - 1}
+        return self._do(run)
 
     def _blend_stats(self):
         """{section id: blend stats} for the paddock totals (cached per event with the bands)."""

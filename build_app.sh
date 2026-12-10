@@ -17,7 +17,7 @@ print -r -- "$HERE" > packaging/home.txt
   --name "GRDX" --icon "$HERE/packaging/icon.icns" \
   --osx-bundle-identifier com.drewpfitzner.grdx \
   --add-data "$HERE/ui:ui" --add-data "$HERE/packaging/home.txt:." \
-  --collect-submodules grdx --collect-all highspy --collect-submodules numba \
+  --collect-submodules grdx --collect-all highspy --collect-all shapely --collect-submodules numba \
   --hidden-import olefile \
   --add-data "$HERE/grdx:grdx" \
   --distpath build/dist --workpath build/work --specpath build \

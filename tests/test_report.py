@@ -51,3 +51,17 @@ def test_csv_and_pdf(tmp_path):
     xref = int(re.search(rb"startxref\n(\d+)", b).group(1))
     assert b[xref:xref + 4] == b"xref"
     assert b.count(b"/Type /Page ") == 2
+
+
+def test_overlap_row_counts_ground_once():
+    from grdx import report as R
+    rec = {"method": "plane", "ratio": 1.3, "spacing": 5, "bearing": 0, "main_pct": 0.1, "cross_pct": 0,
+           "stats": {"ha": 1.0, "cut_m3": 100, "fill_m3": 70, "net_m3": 30, "ratio": 1.43, "m3_ha": 100,
+                     "max_cut": 0.1, "max_fill": 0.1}}
+    a = {"id": "A", "name": "A", "ha": 1.0, "design": rec,
+         "overlap_lost": {"m2": 500.0, "cut_m3": 10, "fill_m3": 5, "by": ["B"], "by_id": ["B"]}}
+    rep = R.build([a], [])
+    ov = [r for r in rep["rows"] if r["kind"] == "overlap"]
+    assert len(ov) == 1 and ov[0]["cut_m3"] == -10 and ov[0]["fill_m3"] == -5
+    assert rep["totals"]["cut_m3"] == 90 and rep["totals"]["fill_m3"] == 65
+    assert R.build([a], [], skip=["B"])["totals"]["cut_m3"] == 100      # the winner left out: A's ground counts

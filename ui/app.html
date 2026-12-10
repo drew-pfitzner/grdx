@@ -354,6 +354,7 @@
     <div class="row2" id="dTop"><input type="text" id="dName" title="Section name (Enter to save)" style="flex:1;min-width:0">
       <button id="bMenu" title="Lock, reset to natural, delete">⋯</button></div>
     <div id="dMenu">
+      <div class="row2" id="trimRow"><button id="bTrim" title="Cut this outline back where it overlaps other sections (an event: undo brings it back). The design goes out of date">✂ Trim to neighbours</button><span class="hint" id="trimHint"></span></div>
       <div class="row2"><button id="bLock" title="A locked section keeps its design. Sections solved next to it join on to it with no step">🔒 Lock</button><span class="hint" id="lockHint"></span></div>
       <div class="row2" id="resetRow"><span class="hint">Reset to natural:</span>
         <button id="bResetAll" title="The whole section goes back to natural (an event: undo brings it back)">Section</button>
@@ -673,7 +674,8 @@ function renderList() {
     const st = !d ? 'no design' : d.stale ? '<span class="od">out of date</span>' : s.hinge_stale ? '<span class="od">join out of date</span>' : '';
     return `<div class="sec ${s.id === selId ? 'sel' : ''}" data-id="${s.id}" title="Pick ${esc(s.name)}">` +
       `<span class="st">${s.locked ? '🔒 ' : ''}${ok ? '<span class="ok" title="Saved">✓</span>' : ''}</span><b>${esc(s.name)}</b>` +
-      `<span>${d ? MNAME[d.method] || d.method : 'Natural'}${st ? ' · ' + st : ''} · ${s.ha} ha</span></div>`; }).join('');
+      `<span>${d ? MNAME[d.method] || d.method : 'Natural'}${st ? ' · ' + st : ''} · ${s.ha} ha` +
+      `${(s.overlaps || []).length ? ` · <span class="od" title="${esc(ovText(s))}">overlaps ${esc(s.overlaps.map(o => o.name).join(', '))}</span>` : ''}</span></div>`; }).join('');
   $('nosecs').style.display = SECS.length ? 'none' : 'block';
   for (const el of document.querySelectorAll('.sec')) el.onclick = () => select(el.dataset.id);
   const s = sel();
@@ -685,11 +687,15 @@ function renderList() {
   $('dKv').innerHTML = kv('Area', `${s.ha} ha`) + kv('Corners', s.coords.length) +
     kv('Main slope', `${s.fall_pct.toFixed(3)} % to ${s.bearing.toFixed(1)}°`) +
     kv('Survey pts', s.points.toLocaleString()) + kv('From', esc(s.source)) +
+    ((s.overlaps || []).length ? kv('Overlaps', `<span style="color:#f0c050">${esc(ovText(s))}</span>`) : '') +
     (G ? kv('Grid', `${G.cells.toLocaleString()} cells at ${G.spacing} m` +
               (G.edge ? ` · <span style="color:#f0c050">${G.edge} past survey edge</span>` : '')) +
          kv('Natural', `${G.z_min.toFixed(2)} – ${G.z_max.toFixed(2)} m`) : '');
   $('bGrid').classList.toggle('on', showGrid);
 }
+// "S23 by 899 m², S17 by 131 m²": ground two sections both cover (the later one wins in the export)
+const ovText = s => (s.overlaps || []).map(o => `${o.name} by ${o.m2.toLocaleString()} m²`).join(', ');
+const ovSay = s => s && (s.overlaps || []).length ? ` ⚠ Overlaps ${ovText(s)}: ⋯ → Trim to neighbours.` : '';
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let flashT = 0;
 function flash(m) { const el = $('mode'); el.textContent = m; el.style.display = 'block'; clearTimeout(flashT); flashT = setTimeout(() => { el.style.display = 'none'; }, 3000); }
@@ -853,7 +859,7 @@ async function finishDraw() {
   const forReset = drawFor === 'reset'; endDraw();
   if (forReset) return resetArea({poly: toMGA(pts)});
   const r = await pywebview.api.add_section(toMGA(pts), null);
-  if (setSecs(r)) select(r.result);
+  if (setSecs(r)) { select(r.result); const o = ovSay(sel()); if (o) flash(o.trim()); }
 }
 
 async function load(id) {
@@ -990,7 +996,9 @@ $('bDraw').onclick = () => drawPts ? endDraw() : startDraw();
 $('ezSel').onchange = async () => {
   const f = $('ezSel').value; if (!f) return; popClose();
   const r = await pywebview.api.import_fields(f);
-  if (setSecs(r)) flash(r.result.length ? `Imported ${r.result.length} section(s) from ${f}` : 'Those fields are already imported');
+  if (setSecs(r)) { const ov = SECS.filter(s => r.result.includes(s.id) && (s.overlaps || []).length);
+    flash((r.result.length ? `Imported ${r.result.length} section(s) from ${f}` : 'Those fields are already imported') +
+      (ov.length ? ` ⚠ ${ov.map(s => `${s.name} overlaps ${ovText(s)}`).join('; ')}` : '')); }
   $('ezSel').value = '';
 };
 $('dName').onkeydown = async e => { if (e.key === 'Enter') { setSecs(await pywebview.api.rename_section(selId, $('dName').value)); $('dName').blur(); } };
@@ -2236,7 +2244,16 @@ function renderLock() {
     : s.design && !s.design.stale ? 'Lock it when you are happy, then design the next one.' : 'Save a design first, then lock it.';
   $('design').classList.toggle('locked', locked);
   $('bDel').disabled = locked;
+  const ov = s && (s.overlaps || []).length;
+  $('trimRow').style.display = ov ? 'flex' : 'none';
+  $('bTrim').disabled = locked;
+  $('trimHint').textContent = ov ? `${ovText(s)}${locked ? ' (unlock it first)' : ''}` : '';
 }
+$('bTrim').onclick = async () => {
+  const s = sel(); if (!s || !(s.overlaps || []).length) return;
+  const r = await pywebview.api.trim_section(s.id);
+  if (setSecs(r)) flash(`Trimmed ${s.name}: ${r.result.m2.toLocaleString()} m² off` + (r.result.dropped ? ` (${r.result.dropped} small piece(s) dropped)` : '') + '. Re-solve it.');
+};
 $('bLock').onclick = async () => {
   const s = sel(); if (!s) return;
   const r = await pywebview.api.lock(s.id, !s.locked);
@@ -2375,7 +2392,7 @@ function loadReport() { renderReady(); clearTimeout(repT); repT = setTimeout(asy
   if (!r.ok || !r.rows.length) { el.innerHTML = ''; hint.textContent = r.ok ? 'Nothing to report yet.' : ''; $('report').style.display = r.ok && (SECS.length || DRS.length) ? 'flex' : 'none'; return; }
   $('report').style.display = 'flex';
   const n = v => v == null ? '–' : fx(v), t = r.totals, all = !t.left_out.length;
-  const box = x => x.kind === 'blend' ? '<span class="bx"></span>' :
+  const box = x => x.kind === 'blend' || x.kind === 'overlap' ? '<span class="bx"></span>' :
     `<input type="checkbox" data-id="${esc(x.id)}" ${x.out ? '' : 'checked'} title="Count this line in the totals and the PDF/CSV">`;
   el.innerHTML = '<tr><th>Name</th><th>ha</th><th>Cut m³</th><th>Fill m³</th><th>Ratio</th></tr>' +
     r.rows.map(x => `<tr class="${x.kind !== 'section' ? 'dr' : ''} ${x.stale ? 'st' : ''} ${x.out ? 'out' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +

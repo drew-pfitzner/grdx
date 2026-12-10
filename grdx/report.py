@@ -131,6 +131,19 @@ def blend_row(s: dict, st: dict) -> dict:
             "settings": " · ".join(bits), "stale": False, "_need": r * st["fill_m3"], "_borrow": 0, "_imp": 0}
 
 
+def overlap_row(s: dict, lost: dict) -> dict:
+    """Ground of section s that a later section covers (the later one wins in the export): taken back off,
+    so overlapping ground counts once."""
+    r = float((s.get("design") or {}).get("ratio") or 1.4)
+    by = ", ".join(lost["by"])
+    return {"id": None, "of": s["id"], "by": lost["by_id"], "name": f"{s['name']} under {by}", "kind": "overlap",
+            "ha": -round(lost["m2"] / 1e4, 2), "cut_m3": -lost["cut_m3"], "fill_m3": -lost["fill_m3"],
+            "net_m3": lost["fill_m3"] - lost["cut_m3"], "ratio": None, "m3_ha": None, "max_cut": None, "max_fill": None,
+            "slope": "", "in_out": "", "stale": False,
+            "settings": f"{lost['m2']:,.0f} m² of {s['name']} lies under {by}, which wins in the export: counted once",
+            "_need": -r * lost["fill_m3"], "_borrow": 0, "_imp": 0}
+
+
 def build(sections: list[dict], drains: list[dict], project: str = "", blends: dict | None = None,
           skip=()) -> dict:
     """The whole report as plain data: rows + totals. blends: {section id: blend stats} (step 10).
@@ -140,16 +153,18 @@ def build(sections: list[dict], drains: list[dict], project: str = "", blends: d
         rows.append(section_row(s, (blends or {}).get(s["id"])))
         if (blends or {}).get(s["id"]) and not rows[-1].get("none"):
             rows.append(blend_row(s, blends[s["id"]]))
+        if s.get("overlap_lost") and not rows[-1].get("none"):
+            rows.append(overlap_row(s, s["overlap_lost"]))
     rows += [drain_row(d) for d in drains]
     skip = set(skip or ())
     for r in rows:
-        if (r.get("id") or r.get("of")) in skip:
+        if (r.get("id") or r.get("of")) in skip or set(r.get("by") or ()) & skip:
             r["out"] = True
     done = [r for r in rows if not r.get("none") and not r.get("out")]
     cut = sum(r["cut_m3"] for r in done)
     fill = sum(r["fill_m3"] for r in done)
     need = sum(r["_need"] for r in done)
-    ha = sum(r["ha"] for r in done if r["kind"] == "section")
+    ha = sum(r["ha"] for r in done if r["kind"] in ("section", "overlap"))
     short = need - cut
     if abs(short) < max(10.0, 0.005 * cut):
         short = 0.0
@@ -160,7 +175,7 @@ def build(sections: list[dict], drains: list[dict], project: str = "", blends: d
            "sections": sum(r["kind"] == "section" for r in done), "blends": sum(r["kind"] == "blend" for r in done), "drains": sum(r["kind"] == "drain" for r in done),
            "no_design": [r["name"] for r in rows if r.get("none")],
            "stale": [r["name"] for r in rows if r.get("stale")],
-           "left_out": [r["name"] for r in rows if r.get("out") and r["kind"] != "blend"]}
+           "left_out": [r["name"] for r in rows if r.get("out") and r["kind"] not in ("blend", "overlap")]}
     clean = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
     return {"project": project, "made": time.strftime("%Y-%m-%d %H:%M"), "rows": clean, "totals": tot}
 
@@ -388,7 +403,7 @@ def table_pages(rep: dict) -> list[Page]:
         y -= 21
         for r in chunk:
             x = M
-            tag = f" ({r['kind']})" if r["kind"] in ("drain", "blend") else ""
+            tag = f" ({r['kind']})" if r["kind"] in ("drain", "blend", "overlap") else ""
             pg.text(x + 4, y, r["name"][:24], 8.5, True, INK)
             if tag:
                 pg.text(x + 4 + text_w(r["name"][:24], 8.5, True) + 2, y, tag, 7, False, GREY)
