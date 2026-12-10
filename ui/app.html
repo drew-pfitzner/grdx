@@ -898,7 +898,7 @@ async function setBlend() {
 }
 for (const id of ['bDist', 'bMax', 'bBal']) $(id).onchange = setBlend;
 const isLP = m => m === 'lp' || m === 'drain';
-let EXITS = null, placeExit = false;      // exits: null = natural (found by the solver), else the ones you placed
+let EXITS = null, placeExit = false, EXFOR = null;   // exits: null = natural (found by the solver), else the ones you placed; EXFOR = their section
 const LP_IDS = {main_min: 'lMainMin', main_max: 'lMainMax', cross_min: 'lCrossMin', cross_max: 'lCrossMax', smooth: 'lSmooth',
                 max_cut: 'lCut', max_fill: 'lFill', min_z: 'lZMin', max_z: 'lZMax', import_m3: 'lImp', knot: 'lKnot'};
 const LP_DEF = {main_min: 0.02, main_max: null, cross_min: null, cross_max: null, smooth: null, max_cut: null, max_fill: null,
@@ -1119,7 +1119,7 @@ function renderWhy() {
     b.onmouseenter = () => { whyHot = f; draw(); };
     b.onmouseleave = () => { whyHot = null; draw(); };
     b.onclick = () => {
-      if (f.set.exits) EXITS = f.set.exits.map(x => ({...x}));
+      if (f.set.exits) { EXITS = f.set.exits.map(x => ({...x})); EXFOR = w.sid; }
       const st = {...w.settings, ...f.set};
       WHY = null; whyHot = null; renderWhy();
       loadDesign(st, true);
@@ -1150,7 +1150,7 @@ function drawWhy() {                     // the cells a fix needs (shaded amber)
 }
 function renderExits(d) {
   const ex = d && d.exits ? d.exits : [], dr = d && d.drains;
-  if (d) EXITS = ex.length && !ex.some(x => x.auto) ? ex.map(x => ({...x})) : null;
+  if (d) { EXITS = ex.length && !ex.some(x => x.auto) ? ex.map(x => ({...x})) : null; EXFOR = selId; }
   $('bExAuto').classList.toggle('on', !!d && !EXITS); $('bExPlace').classList.toggle('on', placeExit);
   $('exList').innerHTML = ex.map((x, i) => x.auto
     ? `<div class="exRow"><b>${i + 1}</b><span class="hint">found on natural · ${Math.round(x.share * 100)} % of the water</span></div>`
@@ -1183,7 +1183,7 @@ $('bExAuto').onclick = () => { EXITS = null; placeExit = false; cv.style.cursor 
 $('bExPlace').onclick = () => { placeExit = !placeExit; cv.style.cursor = placeExit ? 'crosshair' : ''; renderDesign(); };
 function addExit(p) {                   // p in map metres
   const [[e, n]] = toMGA([p]);
-  EXITS = [...(EXITS || []), {e: +e.toFixed(2), n: +n.toFixed(2)}];
+  EXITS = [...(EXFOR === selId && EXITS || []), {e: +e.toFixed(2), n: +n.toFixed(2)}]; EXFOR = selId;
   loadDesign(settingsFromUI('drain'), true);
 }
 function designHover(e) {
@@ -1890,8 +1890,10 @@ select = async function (id) { if (id && drSel) selectDrain(null); return _selec
 
 // The section's Drain design can fall into a drawn drain
 const _sfui = settingsFromUI;
-settingsFromUI = m => ({..._sfui(m), exit_drain: $('exDrain').value || null, inflow: $('exIn').checked, shape_drain: $('exFloor').checked});
-$('exDrain').onchange = () => { placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
+// exits and the drain pick belong to one section: another section's (or a deleted one's) never carry over
+settingsFromUI = m => { const mine = EXFOR === selId;
+  return {..._sfui(m), exits: mine ? EXITS : null, exit_drain: mine && $('exDrain').value || null, inflow: $('exIn').checked, shape_drain: $('exFloor').checked}; };
+$('exDrain').onchange = () => { EXFOR = selId; placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
 for (const id of ['bExAuto', 'bExPlace']) { const f = $(id).onclick; $(id).onclick = () => { $('exDrain').value = ''; f(); }; }
 const _renderExits = renderExits;
 renderExits = function (d) {
