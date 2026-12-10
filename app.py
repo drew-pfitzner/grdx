@@ -1454,18 +1454,23 @@ class Api:
 
 
 def _dark_titlebar():
-    """Paint the macOS title bar the app's background colour (#14181c) with light title text."""
+    """Paint the macOS title bar the app's panel colour (--panel #1c2227) with light title text."""
     try:
         from AppKit import NSApp, NSAppearance, NSColor
         from PyObjCTools import AppHelper
 
         def paint():
             dark = NSAppearance.appearanceNamed_("NSAppearanceNameDarkAqua")
-            bg = NSColor.colorWithSRGBRed_green_blue_alpha_(0x14 / 255, 0x18 / 255, 0x1c / 255, 1.0)
+            bg = NSColor.colorWithSRGBRed_green_blue_alpha_(0x1c / 255, 0x22 / 255, 0x27 / 255, 1.0)
             for w in NSApp.windows():
                 w.setAppearance_(dark)
                 w.setTitlebarAppearsTransparent_(True)
                 w.setBackgroundColor_(bg)
+                btn = w.standardWindowButton_(0)  # close button -> its title bar view -> container
+                bar = btn and btn.superview() and btn.superview().superview()
+                if bar:
+                    bar.setWantsLayer_(True)
+                    bar.layer().setBackgroundColor_(bg.CGColor())
         AppHelper.callAfter(paint)
     except Exception as e:  # not macOS, or no pyobjc: leave the stock title bar
         print("title bar:", e)
