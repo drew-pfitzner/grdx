@@ -34,6 +34,7 @@ def area_m2(coords) -> float:
 
 # Events that don't change the design. They are left out of undo and never greyed.
 NOTE_KINDS = {"bookmark"}
+JOB_ID = "JOB"
 JOB_KINDS = {"restore.job", "undo", "redo"}
 
 
@@ -51,8 +52,13 @@ def _apply(s: dict, ev: dict) -> None:
         s[t] = {"id": t, "kind": "drain", **copy.deepcopy(d)}
     elif k == "feature.add":                   # step 7: no-go / cut-only / borrow / fixed, for the whole job
         s[t] = {"id": t, "kind": "feature", **copy.deepcopy(d)}
+    elif k == "job.set":                       # plan 5 F2: job settings (cut : fill ratio), one item "JOB"
+        s[t] = {**s.get(t, {"id": t, "kind": "job", "name": "Job"}), **copy.deepcopy(d)}
     elif t not in s:
         return
+    elif k == "design.ratio":                  # F2 "Use job ratio": the saved design waits for a re-solve
+        if s[t].get("design"):
+            s[t]["design"] = {**s[t]["design"], "ratio": d["ratio"], "stale": True}
     elif k == "section.edit":
         s[t]["coords"] = d["coords"]
         if s[t].get("design"):                 # outline moved: the balance needs a re-solve
@@ -172,6 +178,50 @@ class Sections:
 
     def features(self) -> dict[str, dict]:
         return self._now("feature")
+
+    # ---------- Job settings (plan 5 F2) ----------
+    def job(self) -> dict:
+        """{"ratio": x} once set; {} before."""
+        return self._now("job").get(JOB_ID, {})
+
+    def ratio_mix(self, secs: dict | None = None) -> dict:
+        """The job cut : fill ratio (set, or the one most designed sections use) and the sections that differ."""
+        secs = self.all() if secs is None else secs
+        rs = [(s["id"], s["name"], float(s["design"].get("ratio") or 1.4)) for s in secs.values() if s.get("design")]
+        job = self.job().get("ratio")
+        if job is None:
+            counts: dict[float, int] = {}
+            for _, _, r in rs:
+                counts[r] = counts.get(r, 0) + 1
+            job = max(counts, key=lambda r: (counts[r], -r)) if counts else 1.4
+        diff = [{"id": i, "name": n, "ratio": r} for i, n, r in rs if abs(r - job) > 1e-6]
+        return {"ratio": float(job), "set": "ratio" in self.job(), "differ": diff}
+
+    def set_job_ratio(self, ratio: float) -> None:
+        r = round(float(ratio), 3)
+        if not 0.5 <= r <= 3:
+            raise ValueError("Cut : fill should be between 0.5 and 3")
+        self._commit("job.set", JOB_ID, {"ratio": r}, f"Job cut : fill {r:g}")
+        try:                                   # also in project.json, so the file says it without the app
+            pj = self.dir / "project.json"
+            meta = json.loads(pj.read_text()) if pj.exists() else {}
+            meta["ratio"] = r
+            pj.write_text(json.dumps(meta, indent=2))
+        except Exception:
+            pass
+
+    def use_job_ratio(self) -> list[str]:
+        """Each designed section on another ratio takes the job's and goes out of date (no re-solve here).
+        Locked sections are left as they are."""
+        mix, done = self.ratio_mix(), []
+        secs = self.all()
+        for x in mix["differ"]:
+            if secs[x["id"]].get("locked"):
+                continue
+            self._commit("design.ratio", x["id"], {"ratio": mix["ratio"]},
+                         f"{x['name']}: cut : fill {x['ratio']:g} → {mix['ratio']:g} (re-solve)")
+            done.append(x["id"])
+        return done
 
     # ---------- Section workflow (step 7) ----------
     def lock(self, sid: str, locked: bool) -> None:

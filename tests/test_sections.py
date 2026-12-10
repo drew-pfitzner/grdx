@@ -83,3 +83,21 @@ def test_wpn_fields_grid(tmp_path):
         assert np.all(np.isfinite(g.z[g.mask]))             # edge cells filled from nearest point
         assert g.edge.sum() / g.cells < 0.05
     assert t_tin < 2.0
+
+
+def test_job_ratio(tmp_path):
+    s = Sections(tmp_path)
+    ids = [s.add([(0, 0), (10, 0), (10, 10)], name=n) for n in "ABC"]
+    st = s._replay()[0][-1]
+    for i, r in zip(ids, (1.3, 1.3, 1.4)):                 # designs as saved, without a solve
+        st[i]["design"] = {"ratio": r, "stats": {"cut_m3": 1, "fill_m3": 1}}
+    mix = s.ratio_mix()
+    assert mix["ratio"] == 1.3 and not mix["set"] and [x["name"] for x in mix["differ"]] == ["C"]
+    assert s.use_job_ratio() == ["S3"]
+    c = s.all()["S3"]["design"]
+    assert c["ratio"] == 1.3 and c["stale"]
+    s.set_job_ratio(1.35)
+    assert s.ratio_mix()["set"] and s.job()["ratio"] == 1.35
+    assert list(s.all()) == ids                            # the job item is not a section
+    assert any(l["id"] == "JOB" and l["name"] == "Job" for l in s.timeline()["lanes"])
+    assert json.loads((tmp_path / "project.json").read_text())["ratio"] == 1.35

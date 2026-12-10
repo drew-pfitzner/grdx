@@ -102,7 +102,7 @@ class Api:
                         "overlaps": o.get("pairs", []), "overlap_lost": o.get("lost")})
         ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
         return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out, blends=self._blend_stats()),
-                "events": self._ev()}
+                "events": self._ev(), "job": self.secs.ratio_mix(allsec)}
 
     def _overlaps(self):
         """{section id: {"pairs": [{id, name, m2}], "lost": {...} | None}}. Where two sections overlap, the
@@ -198,6 +198,14 @@ class Api:
 
     def edit_section(self, sid, coords):
         return self._do(self.secs and self.secs.edit, sid, coords)
+
+    def set_job_ratio(self, ratio):
+        """The job's cut : fill (an event). Sections keep their own until "Use job ratio"."""
+        return self._do(self.secs and self.secs.set_job_ratio, ratio)
+
+    def use_job_ratio(self):
+        """Sections on another ratio take the job's and go out of date (one event each; nothing re-solved)."""
+        return self._do(self.secs and self.secs.use_job_ratio)
 
     def rename_section(self, sid, name):
         return self._do(self.secs and self.secs.rename, sid, name)

@@ -160,6 +160,7 @@
   #ready { display:flex; flex-direction:column; gap:3px; font-size:13px; }
   #ready .ok, #expLeft .ok { color:#6fd08c; } #ready .od, #expLeft .od { color:#f0c050; }
   #ready a, #expLeft a { color:#7fd4ff; cursor:pointer; text-decoration:underline; }
+  .jobR { color:#f0c050; cursor:pointer; font-size:11px; white-space:nowrap; } .jobR:empty { display:none; }
   #report h4 { margin:4px 0 0; font-size:11px; text-transform:uppercase; letter-spacing:.7px; color:var(--dim); font-weight:600; flex:1; }
   #toolc.hintc { background:#2a2f35; color:var(--text); font-weight:500; padding:7px 14px; } #toolc.hintc button { display:none; }
   .ctl2 { display:grid; grid-template-columns:64px 1fr 1fr; gap:6px; align-items:center; }
@@ -398,7 +399,7 @@
         <div class="row2"><label class="hint" title="Water that runs in from outside (natural ground uphill and the other sections as they are now): the edge sits low enough to let it in, and it goes to an exit"><input type="checkbox" id="exIn" checked> Take water from outside</label></div>
         <div id="drainIn"></div>
       </div>
-      <div class="ctl" id="ratioRow"><label title="Dirt dug ÷ dirt placed. 1.3 digs 30 % extra, because placed dirt settles.">Cut : fill</label><input type="range" id="rRatio" min="1" max="2" step="0.05"><input type="number" id="nRatio" step="0.05" min="0.1"></div>
+      <div class="ctl" id="ratioRow"><label title="Dirt dug ÷ dirt placed. 1.3 digs 30 % extra, because placed dirt settles.">Cut : fill</label><input type="range" id="rRatio" min="1" max="2" step="0.05"><input type="number" id="nRatio" step="0.05" min="0.1"><a id="ratioJob" class="jobR" title="This section uses its own cut : fill. Click to use the job's (solves again)"></a></div>
       <div id="lpBox"><details id="limF" class="fold"><summary>Limits <span id="limOn"></span></summary><div class="more">
         <div class="row2"><span class="hint" title="Each limit makes a design harder to find. If "no design fits", loosen one or press Reset limits.">A blank box = no limit</span><button id="bLpReset" class="mini" title="Clear every limit back to the start settings and solve">Reset limits</button></div>
         <div id="bearSlot"></div>
@@ -472,6 +473,10 @@
     <details class="fold" id="repF"><summary>Table by section</summary><div class="more">
       <table id="repT"></table>
       <div class="hint" id="repHint"></div></div></details>
+    <div class="row2" id="jobRatio"><label title="Dirt dug ÷ dirt placed, for the whole job (a soil property). New sections start on it">Job cut : fill</label>
+      <input type="number" id="jRatio" step="0.05" min="0.5" max="3" style="width:58px">
+      <button id="bUseJob" title="Sections on another ratio take the job's and go out of date. Nothing is solved until you re-solve them">Use job ratio</button></div>
+    <div class="hint" id="jrHint"></div>
     <div class="row2"><h4>Export</h4>
       <button id="expEzi" title="The file the controller reads: every survey point with natural + design heights, design points on each section grid and drain, and the triangles. Saved in the project's exports/ folder">.ezigrade</button>
       <button id="expAll" title="Also CSV (E, N, natural, design, cut, fill), LandXML (natural + design TINs), KML for Google Earth (cut/fill squares, outlines, drains) and GeoJSON (outlines + drains with their report)">All files</button></div>
@@ -2420,6 +2425,40 @@ for (const [id, kinds] of [['expEzi', ['ezigrade']], ['expAll', ['ezigrade', 'cs
       `${r.sections} section${r.sections === 1 ? '' : 's'}, ${r.drains} drain${r.drains === 1 ? '' : 's'} · ${r.seconds} s` +
       (r.skipped.length ? ` · left out: ${r.skipped.join(', ')}` : ''); };
 AFTER_SECS.push(() => loadReport());
+// ----- Plan 5 F2: one cut : fill for the job -----
+let JR = {ratio: 1.4, set: false, differ: []};
+function renderJobRatio() {
+  if (document.activeElement !== $('jRatio')) $('jRatio').value = JR.ratio;
+  const n = JR.differ.length;
+  $('bUseJob').style.display = n ? '' : 'none';
+  $('jrHint').innerHTML = !n ? '' : `<span style="color:#f0c050">⚠ ${n} section${n > 1 ? 's' : ''} on another ratio: ` +
+    JR.differ.map(x => `<a data-id="${esc(x.id)}">${esc(x.name)} ${x.ratio}</a>`).join(', ') + '</span>';
+  for (const a of $('jrHint').querySelectorAll('a[data-id]')) a.onclick = () => select(a.dataset.id);
+}
+AFTER_SECS.push(r => {
+  JR = r.job || {ratio: 1.4, set: false, differ: []}; renderJobRatio();
+  const k = 'ratioSaid:' + JOB, n = JR.differ.length;
+  if (JOB && n && !JR.set && !localStorage.getItem(k)) {        // say it once per job
+    localStorage.setItem(k, '1');
+    const by = {}; for (const x of JR.differ) by[x.ratio] = (by[x.ratio] || 0) + 1;
+    flash(Object.entries(by).map(([r, c]) => `${c} section${c > 1 ? 's' : ''} use${c > 1 ? '' : 's'} ${r}`).join(', ') + `, the job uses ${JR.ratio}. See Finish → Job cut : fill.`);
+  }
+});
+$('jRatio').onchange = async () => {
+  const v = +$('jRatio').value; if (!v) return;
+  const r = await pywebview.api.set_job_ratio(v);
+  if (setSecs(r)) flash(`Job cut : fill ${v}. New sections start on it.`); else flash(r.msg);
+};
+$('bUseJob').onclick = async () => {
+  const r = await pywebview.api.use_job_ratio();
+  if (setSecs(r)) flash(r.result.length ? `${r.result.length} section(s) now on ${JR.ratio} and out of date: re-solve them` : 'Nothing to change (locked sections keep theirs)');
+};
+RENDER_DESIGN.push(function renderRatioJob() {
+  const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design), el = $('ratioJob');
+  const own = d ? +d.ratio || 1.4 : null;
+  el.textContent = own != null && Math.abs(own - JR.ratio) > 1e-6 ? `job ${JR.ratio} ↺` : '';
+});
+$('ratioJob').onclick = () => { $('nRatio').value = JR.ratio; $('nRatio').onchange(); };
 const _renderDrains7b = renderDrains;
 renderDrains = function () { _renderDrains7b(); loadReport(); };
 // ---------- Side bar (plan 4, U2): the Job when nothing is picked, else only the picked thing ----------
@@ -2882,7 +2921,7 @@ RENDER_DESIGN.push(function renderDefaults() {
   if (s && !d && !(WHY && WHY.sid === selId)) {          // no design yet: show your saved defaults
     const v = {...PLANE_DEF, ...defaults()};
     const put = (r, n, x) => { if (document.activeElement !== $(n)) $(n).value = x; if (r) $(r).value = x; };
-    put('rMain', 'nMain', v.main_pct); put('rCross', 'nCross', v.cross_pct); put('rRatio', 'nRatio', v.ratio);
+    put('rMain', 'nMain', v.main_pct); put('rCross', 'nCross', v.cross_pct); put('rRatio', 'nRatio', JR.ratio);
     put('rDrain', 'lDrain', v.drain_min);
     if (document.activeElement !== $('dSpacing')) $('dSpacing').value = v.spacing;
   }

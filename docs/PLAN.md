@@ -84,7 +84,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   outlines, one `section.edit` event). Drawing or importing a section that overlaps says so in the mode
   card. Volumes in the report count overlap ground once (the section that wins in the export). Test:
   WPN copy, trim S23, export has no seam step, S22+S23 volumes stop double counting.
-- [ ] **F2. One cut : fill ratio for the job.** A job ratio (in the Job view, under the totals; saved in
+- [x] **F2. One cut : fill ratio for the job.** A job ratio (in the Job view, under the totals; saved in
   `project.json` through an event). Sections use it unless their own is set; a section that differs shows
   "1.4 (job 1.3)" with a reset. Opening WPN says "4 sections use 1.4, the job uses 1.3" once. Don't
   re-solve anything on its own: mark the differing sections out of date only when Drew presses "Use job
@@ -174,3 +174,9 @@ designed ground a later section covers (`overlap_lost`); report + totals take it
 Job list, panel and add/import say "overlaps"; ⋯ → ✂ Trim to neighbours (one `section.edit`). WPN now has 5 pairs
 (S25/S33 1,027 m² is new; S22/S23 909); double count was small (−41 cut, −8 fill m³). Trims not done on WPN: Drew's call.
 Files: app.py, grdx/report.py, grdx/workflow.py, ui/app.html, tests/test_report.py, requirements.txt, build_app.sh.
+
+**F2 (2026-12-10).** Job cut : fill is a `job.set` event (item "JOB", kind "job"; also written to project.json).
+Unset, it is the ratio most sections use (WPN: 1.3). Finish shows "Job cut : fill" + the sections that differ;
+"Use job ratio" = one `design.ratio` event each (ratio changed, design out of date, locked ones skipped). The ratio
+row says "job 1.3 ↺" when a section differs; opening a mixed job flashes it once. Nothing re-solved on WPN.
+Files: grdx/sections.py, app.py, ui/app.html, tests/test_sections.py.
