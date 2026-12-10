@@ -4,7 +4,8 @@
 
 A drain record (lives in the event log, like a section):
   path     [[E, N], …]  inlet first, outlet last. Left/right = facing downstream.
-  profile  {inlet_z, outlet_z (None = free), min_grade, max_grade (%), min_depth (m),
+  profile  {mode fit|straight|ends|balance (how the invert is found, see best_fit), ratio (cut : fill
+            for balance and the spare spoil), inlet_z, outlet_z (None = free), min_grade, max_grade (%), min_depth (m),
             smooth (% change of grade per 100 m, None = off), step (m between stations),
             pins [[chainage, z], …] (profile points dragged by hand: held in the best fit)}
   shapes   [{ch, type v|trap|box, base, bl, br (batter 1:x each side), edge field|width, width,
@@ -26,7 +27,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy import sparse
 
-PROFILE = {"inlet_z": None, "outlet_z": None, "min_grade": 0.05, "max_grade": None, "min_depth": 0.3,
+PROFILE = {"mode": "fit", "ratio": 1.4, "inlet_z": None, "outlet_z": None, "min_grade": 0.05, "max_grade": None, "min_depth": 0.3,
            "max_depth": None, "smooth": None, "step": 2.0, "pins": []}
 BANK = {"on": False, "h": 0.4, "top": 1.0, "batter": 3.0, "gap": 1.0}
 SHAPE = {"ch": 0.0, "type": "trap", "base": 1.0, "bl": 3.0, "br": 3.0, "edge": "field", "width": 12.0,
@@ -124,12 +125,15 @@ def shape_at(shapes: list[dict], ch: np.ndarray) -> dict:
     return out
 
 
-def channel_z(off, inv, base, bl, br, edge_w):
-    """Drain surface at offset `off` (no ground yet): +inf where the drain doesn't reach."""
-    a = np.abs(off) - base / 2
+def drain_z(G, off, inv, base, bl, br, edge_w):
+    """Ground G at offset `off` with the drain built: the floor at the invert across the base (cut or
+    fill), batters up to the ground where it cuts and down to the ground where the floor is filled.
+    Past a set top width the ground is left alone."""
+    a = np.maximum(np.abs(off) - base / 2, 0)
     m = np.where(off > 0, bl, br)
-    z = np.where(a <= 0, inv, np.where(m > 0, inv + np.maximum(a, 0) / np.where(m > 0, m, 1), np.inf))
-    return np.where(np.isfinite(edge_w) & (np.abs(off) > edge_w / 2), np.inf, z)
+    run = np.where(m > 0, a / np.where(m > 0, m, 1), np.where(a > 0, np.inf, 0))
+    z = np.clip(G, inv - run, inv + run)
+    return np.where(np.isfinite(edge_w) & (np.abs(off) > edge_w / 2), G, z)
 
 
 def _bank(o_out, gt, h, top, bm):
@@ -141,8 +145,9 @@ def _bank(o_out, gt, h, top, bm):
 
 # ---------- Cross sections ----------
 
-def sections(rec: dict, base, inv: np.ndarray | None = None, ch=None) -> dict:
-    """Every station: ground, invert, cut/fill area, top edges and bank toes. inv None = the saved invert."""
+def sections(rec: dict, base, inv: np.ndarray | None = None, ch=None, cache: dict | None = None) -> dict:
+    """Every station: ground, invert, cut/fill area, top edges and bank toes. inv None = the saved invert.
+    cache: a dict kept between calls on the same path and ground (the ground is read once)."""
     prof = {**PROFILE, **rec.get("profile", {})}
     ch_, e, n, left = stations(rec["path"], float(prof["step"]))
     if inv is None:
@@ -154,15 +159,20 @@ def sections(rec: dict, base, inv: np.ndarray | None = None, ch=None) -> dict:
     o = np.arange(-REACH, REACH + DO / 2, DO)
     E = e[:, None] + o[None, :] * left[0][:, None]
     N = n[:, None] + o[None, :] * left[1][:, None]
-    G = base(E.ravel(), N.ravel()).reshape(E.shape)
-    G = np.where(np.isnan(G), np.nanmin(G) if np.isfinite(G).any() else 0, G)
+    if cache is not None and "G" in cache:
+        G = cache["G"]
+    else:
+        G = base(E.ravel(), N.ravel()).reshape(E.shape)
+        G = np.where(np.isnan(G), np.nanmin(G) if np.isfinite(G).any() else 0, G)
+        if cache is not None:
+            cache["G"] = G
     O = np.broadcast_to(o, G.shape)
     ew = np.where(sh["edge"] == "width", sh["width"], np.inf)[:, None]
-    zc = channel_z(O, inv[:, None], sh["base"][:, None], sh["bl"][:, None], sh["br"][:, None], ew)
-    D = np.minimum(G, zc)
+    D = drain_z(G, O, inv[:, None], sh["base"][:, None], sh["bl"][:, None], sh["br"][:, None], ew)
     ground = G[:, len(o) // 2]
-    # top edge each side: where the drain stops cutting, walking out from the centre
-    cutting = zc < G
+    # top edge each side: where the drain stops changing the ground, walking out from the centre
+    cutting = np.abs(D - G) > 1e-6
+    cutting[:, len(o) // 2] = True
     mid = len(o) // 2
     lt, rt = np.zeros(len(ch_)), np.zeros(len(ch_))
     for i in range(len(ch_)):
@@ -190,8 +200,9 @@ def _trap(y, x):
     return float(np.sum((y[1:] + y[:-1]) / 2 * np.diff(x))) if len(x) > 1 else 0.0
 
 
-def report(rec: dict, xs: dict, ratio: float = 1.4) -> dict:
+def report(rec: dict, xs: dict, ratio: float | None = None) -> dict:
     """Cut/fill for the drain alone, length, depth range, spoil."""
+    ratio = ratio or _num((rec.get("profile") or {}).get("ratio"), 1.4) or 1.4
     cut, fill = _trap(xs["cut_a"], xs["ch"]), _trap(xs["fill_a"], xs["ch"])
     depth = xs["ground"] - xs["invert"]
     gr = -np.diff(xs["invert"]) / np.maximum(np.diff(xs["ch"]), 1e-9) * 100
@@ -207,6 +218,68 @@ def report(rec: dict, xs: dict, ratio: float = 1.4) -> dict:
 # ---------- Best-fit invert ----------
 
 def best_fit(rec: dict, base) -> tuple[np.ndarray, np.ndarray]:
+    """The invert at each station, by the profile's mode:
+      fit       least cut within the grade / depth limits, held heights and pins (an LP)
+      straight  the same, but one grade the whole way
+      ends      a straight line between the two ends: the held height, or min depth under the ground
+      balance   one grade, set so the drain's cut = ratio × its fill (floor filled over low ground, banks)"""
+    mode = ({**PROFILE, **rec.get("profile", {})}.get("mode") or "fit")
+    if mode == "straight":
+        return _least_cut({**rec, "profile": {**rec["profile"], "smooth": 0.0}}, base)
+    if mode in ("ends", "balance"):
+        return _line(rec, base, mode == "balance")
+    return _least_cut(rec, base)
+
+
+def _end_ground(rec, base):
+    prof = {**PROFILE, **rec.get("profile", {})}
+    ch, e, n, _ = stations(rec["path"], float(prof["step"]))
+    g = base(e, n)
+    if np.isnan(g).all():
+        raise ValueError("The drain is off the survey")
+    ok = ~np.isnan(g)
+    return prof, ch, np.where(ok, g, np.interp(ch, ch[ok], g[ok]))
+
+
+def _line(rec, base, balance):
+    """A straight invert. ends: through the two end heights. balance: cut = ratio × fill, pivoting on a
+    held end, or at the ground's end-to-end grade (kept inside min/max grade) when neither is held."""
+    prof, ch, g = _end_ground(rec, base)
+    L = float(ch[-1])
+    mind = _num(prof["min_depth"], 0.0)
+    zi, zo = _num(prof["inlet_z"]), _num(prof["outlet_z"])
+    a = zi if zi is not None else float(g[0]) - mind
+    b = zo if zo is not None else float(g[-1]) - mind
+    if not balance or (zi is not None and zo is not None):
+        return ch, a + (b - a) * ch / L
+    ratio = _num(prof.get("ratio"), 1.4) or 1.4
+    gmin, gmax = _num(prof["min_grade"]), _num(prof["max_grade"])
+    grade = float(np.clip((a - b) / L * 100, gmin if gmin is not None else -np.inf,
+                          gmax if gmax is not None else np.inf))
+    if zi is not None:
+        line = lambda t: zi - t / 100 * ch                    # t = grade %, more grade = more cut
+        lo, hi = -5.0, 5.0
+    elif zo is not None:
+        line = lambda t: zo + t / 100 * (L - ch)              # t = grade %, more grade = less cut
+        lo, hi = 5.0, -5.0
+    else:
+        line = lambda t: (float(g[0]) - grade / 100 * ch) - t  # t = depth at the inlet, m
+        span = float(g.max() - g.min()) + 3
+        lo, hi = -span, span + 3
+
+    cache = {}
+
+    def gap(t):
+        xs = sections(rec, base, line(t), ch, cache)
+        return _trap(xs["cut_a"], ch) - ratio * _trap(xs["fill_a"], ch)
+
+    if gap(lo) > 0 or gap(hi) < 0:
+        raise ValueError("No straight line balances this drain's cut and fill. Hold an end or change the grade.")
+    from scipy.optimize import brentq
+    return ch, line(brentq(gap, lo, hi, xtol=2e-4))
+
+
+def _least_cut(rec: dict, base) -> tuple[np.ndarray, np.ndarray]:
     """The cheapest invert (least cut, by cross-section area) within the profile limits.
     LP on the stations: z_i, plus t_i ≥ cut area as tangents to the (convex) area-vs-depth curve."""
     prof = {**PROFILE, **rec.get("profile", {})}
@@ -274,6 +347,94 @@ def best_fit(rec: dict, base) -> tuple[np.ndarray, np.ndarray]:
     if res.status != 0:
         raise ValueError(why_not(prof, ch, g, fix))
     return ch, res.x[:N]
+
+
+# ---------- Route: where the drain goes ----------
+
+def route(rec: dict, base) -> list[list[float]]:
+    """A new path from the drain's first point to its last that cuts the least: the cheapest walk over a
+    grid, each step costing its length × the cut area (this shape) under a straight grade between the
+    ends (min depth at each end, at least the min grade), plus a little so it doesn't wander."""
+    prof = {**PROFILE, **rec.get("profile", {})}
+    p = np.asarray(rec["path"], float)
+    A, B = p[0], p[-1]
+    L = float(np.hypot(*(B - A)))
+    if L < 4:
+        raise ValueError("The ends are too close together to route")
+    pad = max(0.4 * L, 60.0)
+    lo, hi = np.minimum(A, B) - pad, np.maximum(A, B) + pad
+    cell = max(2.0, float(np.sqrt(np.prod(hi - lo) / 120_000)))
+    nx, ny = int(np.ceil((hi[0] - lo[0]) / cell)) + 1, int(np.ceil((hi[1] - lo[1]) / cell)) + 1
+    E, N = np.meshgrid(lo[0] + np.arange(nx) * cell, lo[1] + np.arange(ny) * cell)
+    G = base(E.ravel(), N.ravel()).reshape(E.shape)
+    za, zb = base(np.array([A[0], B[0]]), np.array([A[1], B[1]]))
+    if np.isnan(za) or np.isnan(zb):
+        raise ValueError("Both ends of the drain need to be on the survey")
+    mind = _num(prof["min_depth"], 0.0)
+    gmin = _num(prof["min_grade"]) or 0.0
+    fall = max(float(za - zb), gmin / 100 * L)
+    u = (B - A) / L
+    t = np.clip(((E - A[0]) * u[0] + (N - A[1]) * u[1]) / L, 0, 1)
+    ref = za - mind - t * fall                                 # the invert a straight drain would have
+    sh = shape_at(rec["shapes"], np.zeros(1))
+    b, m = float(sh["base"][0]), float((sh["bl"][0] + sh["br"][0]) / 2)
+    w = int(round((b + 2 * m * 0.3) / cell))                   # the ground across the drain, not just its centre
+    if w > 1:
+        from scipy.ndimage import uniform_filter
+        ok = ~np.isnan(G)
+        G = np.where(ok, uniform_filter(np.where(ok, G, 0), w) / np.maximum(uniform_filter(ok * 1.0, w), 1e-9), np.nan)
+    d = G - ref
+    cut = np.where(d > 0, b * d + m * d * d, -0.5 * b * d)    # cut area, or a filled floor (cheaper)
+    cost = cut + 0.02 * max(b, 1.0) + 0.01                     # the bit that keeps it short
+    cost = np.where(np.isnan(G), 1e6, cost).ravel()
+    from scipy.sparse.csgraph import dijkstra
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    r_, c_, w_ = [], [], []
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        a_ = idx[:ny - dy, max(0, -dx):nx - max(0, dx)]          # cell (y, x) → (y + dy, x + dx)
+        b_ = idx[dy:, max(0, dx):nx + min(0, dx)]
+        ln = cell * np.hypot(dx, dy)
+        w = ln * (cost[a_.ravel()] + cost[b_.ravel()]) / 2
+        r_ += [a_.ravel(), b_.ravel()]
+        c_ += [b_.ravel(), a_.ravel()]
+        w_ += [w, w]
+    graph = sparse.csr_array((np.concatenate(w_), (np.concatenate(r_), np.concatenate(c_))), shape=(nx * ny,) * 2)
+    cell_of = lambda q: int(idx[int(round((q[1] - lo[1]) / cell)), int(round((q[0] - lo[0]) / cell))])
+    s0, s1 = cell_of(A), cell_of(B)
+    _, pred = dijkstra(graph, indices=s0, return_predecessors=True)
+    if pred[s1] < 0:
+        raise ValueError("No way through between the two ends")
+    k, walk = s1, []
+    while k != s0 and k >= 0:
+        walk.append(k)
+        k = pred[k]
+    walk.append(s0)
+    walk = walk[::-1]
+    pts = np.column_stack([E.ravel()[walk], N.ravel()[walk]])
+    pts[0], pts[-1] = A, B
+    keep = _simplify(pts, 1.5 * cell)
+    return clean_path(pts[keep])
+
+
+def _simplify(pts: np.ndarray, tol: float) -> np.ndarray:
+    """Douglas-Peucker: indices of the points to keep."""
+    keep = np.zeros(len(pts), bool)
+    keep[[0, -1]] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j <= i + 1:
+            continue
+        a, b = pts[i], pts[j]
+        ab = b - a
+        L = np.hypot(*ab)
+        q = pts[i + 1:j] - a
+        d = np.abs(q[:, 0] * ab[1] - q[:, 1] * ab[0]) / L if L else np.hypot(q[:, 0], q[:, 1])
+        k = int(np.argmax(d))
+        if d[k] > tol:
+            keep[i + 1 + k] = True
+            stack += [(i, i + 1 + k), (i + 1 + k, j)]
+    return np.flatnonzero(keep)
 
 
 def floor_spec(rec: dict, base, step: float) -> dict:
@@ -348,7 +509,7 @@ def burn(rec: dict, xs: dict, e, n, z) -> np.ndarray:
     sh = shape_at(rec["shapes"], c)
     inv = np.interp(c, xs["ch"], xs["invert"])
     ew = np.where(sh["edge"] == "width", sh["width"], np.inf)
-    d = np.minimum(g, channel_z(o, inv, sh["base"], sh["bl"], sh["br"], ew))
+    d = drain_z(g, o, inv, sh["base"], sh["bl"], sh["br"], ew)
     for side, sgn in (("bank_l", 1), ("bank_r", -1)):
         toe, gt, _ = xs["toes"][side]
         b = sh[side]

@@ -735,7 +735,7 @@ class Api:
         self._bnd = (key, out)
         return out
 
-    def _drain_view(self, rec, xs, ratio=1.4):
+    def _drain_view(self, rec, xs, ratio=None):
         e0, n0 = self.surf.e0, self.surf.n0
         rel = lambda ring: [[round(a - e0, 2), round(b - n0, 2)] for a, b in ring]
         ol = channel.outline(rec, xs)
@@ -757,7 +757,7 @@ class Api:
         base = self._ground(rec.get("on", "design"))
         if refit or not (rec.get("invert") or {}).get("ch"):
             ch, z = channel.best_fit(rec, base)
-            rec["invert"] = {"ch": ch.round(3).tolist(), "z": z.round(4).tolist()}
+            rec["invert"] = {"ch": ch.round(3).tolist(), "z": z.round(5).tolist()}
         return rec, channel.sections(rec, base)
 
     def drains(self):
@@ -808,6 +808,17 @@ class Api:
                 self.secs.set_drain(did, data, label)
             return {"ok": True, "committed": bool(commit), "view": self._drain_view({**rec, "id": did}, xs),
                     "events": len(self.secs.log.events())}
+        except Exception as e:
+            return _err(e)
+
+    def drain_route(self, did, changes=None):
+        """A new path between the drain's first and last points that cuts the least (preview only:
+        the screen saves it through drain(..., {"path": …}, commit=True))."""
+        try:
+            rec = {**self.secs.drains()[did], **(changes or {})}
+            path = channel.route(rec, self._ground(rec.get("on", "design")))
+            cut = lambda r: channel.report(*self._drain_solve(dict(r), True))["cut_m3"]
+            return {"ok": True, "path": path, "cut_m3": cut({**rec, "path": path}), "was_m3": cut(rec)}
         except Exception as e:
             return _err(e)
 

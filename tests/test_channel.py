@@ -229,3 +229,41 @@ def test_drain_floor_solved_with_the_field():
         assert len(secs.log.events()) == n0 + 1
         st = replay(secs.log.events())
         assert st[did]["invert"]["z"] == fl["z"] and "_drain" not in st[sid]["design"]
+
+
+# ---------- Invert modes, fill under the floor, route ----------
+
+def test_modes_straight_ends_balance():
+    bump = lambda e, n: plane_ground(0.002)(e, n) + 0.2 * np.sin((np.asarray(e) - 400000) / 40)
+    shape = {"type": "trap", "base": 36, "bl": 20, "br": 20}
+    r, xs = solved(rec_of(profile={"mode": "straight", "min_depth": 0.1}, shape=shape), bump)
+    g = -np.diff(xs["invert"]) / np.diff(xs["ch"])
+    assert np.ptp(g) < 1e-6                                       # one grade the whole way
+    r, xs = solved(rec_of(profile={"mode": "ends", "min_depth": 0.2}, shape=shape), bump)
+    assert abs(xs["ground"][0] - xs["invert"][0] - 0.2) < 1e-3 and abs(xs["ground"][-1] - xs["invert"][-1] - 0.2) < 1e-3
+    assert np.ptp(-np.diff(xs["invert"]) / np.diff(xs["ch"])) < 1e-6
+    r, xs = solved(rec_of(profile={"mode": "balance", "ratio": 1.4}, shape=shape), bump)
+    rep = channel.report(r, xs)
+    assert rep["fill_m3"] > 100 and abs(rep["cut_m3"] - 1.4 * rep["fill_m3"]) < 0.01 * rep["cut_m3"]
+    assert abs(rep["spare_m3"]) < 0.01 * rep["cut_m3"]            # spare spoil uses the drain's ratio
+
+
+def test_raised_floor_is_fill_with_batters_down():
+    r, xs = solved(rec_of(profile={"inlet_z": 100.3, "outlet_z": 99.5, "min_depth": 0, "min_grade": 0},
+                          shape={"type": "trap", "base": 4, "bl": 2, "br": 2}), plane_ground(0.0))
+    i = 0                                                         # 0.3 m above flat ground at the inlet
+    assert abs(xs["fill_a"][i] - (4 * 0.3 + 2 * 0.3 * 0.3)) < 0.05 and xs["cut_a"][i] < 1e-6
+
+
+def test_route_finds_the_valley():
+    # flat-ish ground with a 30 m wide gully bowing 80 m north of the straight line between the ends
+    def ground(e, n):
+        e, n = np.asarray(e, float) - 400000, np.asarray(n, float) - 6200000
+        mid = 80 * np.sin(np.pi * np.clip(e / 400, 0, 1))
+        return 100 - 0.001 * e + np.where(np.abs(n - mid) < 15, -0.6, 0.0)
+    r = rec_of(shape={"type": "trap", "base": 4, "bl": 3, "br": 3}, profile={"min_depth": 0.3})
+    path = channel.route(r, ground)
+    assert path[0] == PATH[0] and path[-1] == PATH[-1] and len(path) < 40
+    p = np.asarray(path)
+    north = np.interp(200, p[:, 0] - 400000, p[:, 1] - 6200000)
+    assert abs(north - 80) < 15

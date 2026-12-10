@@ -422,10 +422,15 @@
         <button class="warn" id="drDel">Delete drain</button></div>
       <div class="g2"><label>Cut into</label><div class="seg"><button data-on="design" title="The section design where there is one, natural elsewhere">Design</button><button data-on="natural">Natural</button></div></div>
       <div class="g2"><label title="Where the dug-out dirt goes">Spoil</label><div class="seg" id="drSpoil"><button data-sp="banks">Banks</button><button data-sp="balance" title="Counted in the section's cut/fill balance">Section</button></div></div>
+      <div class="row2"><button id="drRoute" title="Keep the first and last points and find the line between them that cuts the least (lowest ground, for this drain's shape). ⌘Z undoes">Find route</button><span class="hint">start → end, lowest way</span></div>
       <div id="drState"></div>
       <details class="fold" id="drRepF" open><summary>Report</summary><div class="more">
       <div id="drKv"></div></div></details>
       <details class="fold" id="drProfF"><summary>Profile (long section)</summary><div class="more">
+      <div class="g3"><label title="How the floor line is found">Invert</label><select data-p="mode" title="Least cut: cheapest line inside the limits below. One grade: the same, but one straight grade. End to end: straight from the inlet to the outlet (the heights below, or min depth under the ground there). Balance: one straight grade, raised or lowered until cut = ratio × fill (low spots get a filled floor)">
+        <option value="fit">Least cut</option><option value="straight">One grade</option><option value="ends">End to end</option><option value="balance">Balance cut:fill</option></select>
+        <input type="number" step="0.05" min="0.5" data-p="ratio" placeholder="ratio 1.4" title="Cut : fill ratio, for Balance and the spare spoil"></div>
+      <div class="hint" id="drModeHint"></div>
       <div class="g3"><label title="Invert height at the inlet / outlet. Blank = free">Ends m</label><input type="number" step="0.01" data-p="inlet_z" placeholder="inlet free"><input type="number" step="0.01" data-p="outlet_z" placeholder="outlet free"></div>
       <div class="g3"><label title="Fall of the invert, inlet to outlet, %">Grade %</label><input type="number" step="0.01" data-p="min_grade" placeholder="min"><input type="number" step="0.01" data-p="max_grade" placeholder="max"></div>
       <div class="g3"><label title="Min depth below ground (m) · max change of grade, % per 100 m">Depth/smooth</label><input type="number" step="0.05" min="0" data-p="min_depth" placeholder="min depth"><input type="number" step="0.05" min="0" data-p="smooth" placeholder="smooth off"></div>
@@ -1752,7 +1757,10 @@ function renderDrains() {
   for (const b of document.querySelectorAll('#drDetail [data-on]')) b.classList.toggle('on', (rec.on || 'design') === b.dataset.on);
   for (const b of document.querySelectorAll('#drDetail [data-sp]')) b.classList.toggle('on', (rec.spoil || 'banks') === b.dataset.sp);
   for (const el of document.querySelectorAll('#drDetail [data-p]'))
-    if (document.activeElement !== el) el.value = p[el.dataset.p] ?? '';
+    if (document.activeElement !== el) el.value = p[el.dataset.p] ?? (el.tagName === 'SELECT' ? 'fit' : '');
+  $('drModeHint').textContent = {straight: 'One grade from inlet to outlet, as little cut as it can.',
+    ends: 'Straight line between the two ends. Grade limits and dragged points are not used.',
+    balance: `One grade, set so cut = ${p.ratio || 1.4} × fill. Hold an end to pivot on it.`}[p.mode] || '';
   const pins = (p.pins || []).length;
   $('drPins').innerHTML = pins ? `${pins} point${pins > 1 ? 's' : ''} held by hand` : 'Drag the profile to hold a point';
   if (!document.activeElement?.closest?.('#drShapes')) renderShapes(rec.shapes);
@@ -1802,7 +1810,7 @@ function shapesFromUI() {
 }
 function profileFromUI() {
   const p = {...drView().rec.profile};
-  for (const el of document.querySelectorAll('#drDetail [data-p]')) p[el.dataset.p] = num(el.value);
+  for (const el of document.querySelectorAll('#drDetail [data-p]')) p[el.dataset.p] = el.tagName === 'SELECT' ? el.value : num(el.value);
   return p;
 }
 // Preview (nothing saved) while typing; Enter / leaving the box saves one event.
@@ -1833,7 +1841,7 @@ $('bDrawDrain').onclick = () => {
   if (drawFor === 'drain') { endDraw(); return; }
   setBrush(false); drawPts = []; drawFor = 'drain'; selId = null; G = null; renderList(); selectDrain(null);
   $('bDrawDrain').classList.add('on'); cv.style.cursor = 'crosshair';
-  toolCard('New drain: click the inlet, then points on to the outlet. Enter or double-click finishes · Backspace takes one back'); draw();
+  toolCard('New drain: click the inlet, then points on to the outlet (just the two ends is fine: then Find route). Enter or double-click finishes · Backspace takes one back'); draw();
 };
 $('drName').onkeydown = e => { if (e.key === 'Enter') { drChange({name: $('drName').value.trim() || drView().name}, true, false); $('drName').blur(); } };
 for (const b of document.querySelectorAll('#drDetail [data-on]')) b.onclick = () => drChange({on: b.dataset.on}, true);
@@ -1852,6 +1860,14 @@ $('drAddShape').onclick = () => {
   const v = drView(), L = v.report.length_m, ch = Math.max(1, Math.min(L, num($('drShapeCh').value) ?? Math.round(drHoverCh ?? L / 2)));
   const sh = shapesFromUI(), prev = [...sh].reverse().find(s => s.ch <= ch) || sh[0];
   sh.push({...clone(prev), ch}); sh.sort((a, b) => a.ch - b.ch); v.rec.shapes = sh; drChange({shapes: sh}, true);
+};
+$('drRoute').onclick = async () => {
+  const v = drView(); if (!v) return;
+  $('drState').className = ''; $('drState').textContent = 'Finding a route…';
+  const r = await pywebview.api.drain_route(v.id, null);
+  if (!r.ok) { $('drState').className = 'bad'; $('drState').textContent = r.msg.replace(/^ValueError: /, ''); return; }
+  await drChange({path: r.path}, true, true);
+  flash(`New route: cut ${r.cut_m3.toLocaleString()} m³ (was ${r.was_m3.toLocaleString()}). ⌘Z to go back`);
 };
 $('drFit').onclick = () => drChange({profile: {...profileFromUI(), pins: []}}, true, true);
 $('drMenuB').onclick = () => { const on = !$('drMenu').classList.contains('on'); $('drMenu').classList.toggle('on', on); $('drMenuB').classList.toggle('on', on); };
@@ -2104,7 +2120,9 @@ async function loadCross() {
 function drawCross() {
   const [g, w, h] = fitCanvas(xcv); if (!XS) return;
   const {o, ground, design} = XS, zs = [...ground, ...design];
-  const zlo = Math.min(...zs) - 0.1, zhi = Math.max(...zs) + 0.1, olo = o[0], ohi = o.at(-1);
+  let zlo = Math.min(...zs) - 0.1, zhi = Math.max(...zs) + 0.1;
+  const olo = o[0], ohi = o.at(-1), MAXV = 10;   // no more than ×10 vertical, so a 1:20 batter still looks gentle
+  if (zhi - zlo < (ohi - olo) * (h - 20) / (w - 12) / MAXV) { const c = (zhi + zlo) / 2, sp = (ohi - olo) * (h - 20) / (w - 12) / MAXV; zlo = c - sp / 2; zhi = c + sp / 2; }
   // left (facing downstream) on the left: offset + is left, so x runs from +o to −o
   const X = v => 6 + (ohi - v) / (ohi - olo) * (w - 12), Y = z => 6 + (zhi - z) / (zhi - zlo) * (h - 20);
   g.beginPath(); o.forEach((v, i) => i ? g.lineTo(X(v), Y(ground[i])) : g.moveTo(X(v), Y(ground[i])));
