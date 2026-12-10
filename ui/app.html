@@ -716,8 +716,14 @@ async function loadGrid() {
   G = r; G.ms = Math.round(performance.now() - t); renderList(); draw();
 }
 
+let ARW = null, mBear = false;           // the map arrow's handle (screen px) and whether it is being dragged
+function bearTurnable() {                // only methods that use a bearing, and not on a locked section
+  const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : s && s.design;
+  return !!d && (d.method === 'plane' || d.method === 'lp') && !$('design').classList.contains('locked');
+}
 function drawSections() {
   if (!D) return;
+  ARW = null;
   ctx.lineJoin = 'round';
   for (const s of SECS) {
     const c = edges(s), on = s.id === selId;
@@ -735,7 +741,10 @@ function drawSections() {
       });
       // downhill arrow from the centre
       const b = $('nBear').value, t = (b === '' ? s.bearing : +b) * Math.PI / 180, L = 40;
-      arrow(sx(cx), sy(cy) + 14, sx(cx) + L * Math.sin(t), sy(cy) + 14 - L * Math.cos(t));
+      const x1 = sx(cx), y1 = sy(cy) + 14, x2 = x1 + L * Math.sin(t), y2 = y1 - L * Math.cos(t);
+      arrow(x1, y1, x2, y2);
+      ARW = bearTurnable() ? {x: x1, y: y1, tx: x2 + 9 * Math.sin(t), ty: y2 - 9 * Math.cos(t)} : null;
+      if (ARW) dot(ARW.tx, ARW.ty, mBear ? 7 : 5.5, '#5cc8ff');   // the handle: drag it round
     }
   }
   if (drawPts && drawPts.length) {
@@ -860,6 +869,7 @@ cv.addEventListener('mousedown', e => {
   downAt = {x: e.clientX, y: e.clientY};
   if (drawPts) return;
   if (brushOn) { brush = [mapXY(e)]; draw(); return; }
+  if (ARW && Math.hypot(e.clientX - ARW.tx, e.clientY - ARW.ty) < 11) { mBear = true; return; }
   const h = hitVertex(e.clientX, e.clientY);
   if (h) {
     const c = edges(sel());
@@ -876,6 +886,7 @@ addEventListener('mouseup', e => {
   const click = downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4;
   downAt = null;
   if (vdrag) { const c = vdrag.c; vdrag = null; saveEdit(c); return; }
+  if (mBear) { mBear = false; bearDrag = false; draw(); loadDesign(settingsFromUI(), true); return; }
   if (brush) { const b = brush; brush = null; resetArea({line: toMGA(b), r: +$('brushR').value || 10}); return; }
   drag = null; cv.classList.remove('drag');
   if (!click || e.target !== cv || !D) return;
@@ -897,6 +908,10 @@ async function saveEdit(c) {
 }
 addEventListener('mousemove', e => {
   if (vdrag) { vdrag.c[vdrag.i] = mapXY(e); sel().coords = toMGA(vdrag.c); draw(); return; }
+  if (mBear) {                           // turn the arrow: bearing from its base to the mouse
+    let b = Math.atan2(e.clientX - ARW.x, ARW.y - e.clientY) * 180 / Math.PI; if (e.shiftKey) b = Math.round(b / 15) * 15;
+    bearDrag = true; setBear(b); $('bAuto').classList.remove('on'); draw(); loadDesign(settingsFromUI()); return;
+  }
   if (brush) { brush.push(mapXY(e)); draw(); return; }
   if (brushOn) { brushAt = mapXY(e); draw(); }
   if (drawPts) { drawPts.mouse = mapXY(e); draw(); }
@@ -904,7 +919,10 @@ addEventListener('mousemove', e => {
     const h = hitVertex(e.clientX, e.clientY), hv = h && !h.mid ? h.i : null;
     cv.style.cursor = h ? 'pointer' : '';
     if (hv !== hoverV) { hoverV = hv; draw(); }
-    hintCard(!h ? null : h.mid ? 'Drag the dot to add a corner here' : 'Drag the corner to move it · Alt-click removes it');
+    const onB = !h && ARW && Math.hypot(e.clientX - ARW.tx, e.clientY - ARW.ty) < 11;
+    if (onB) cv.style.cursor = 'grab';
+    hintCard(onB ? 'Drag the handle round to point the downhill arrow · Shift snaps to 15°'
+      : !h ? null : h.mid ? 'Drag the dot to add a corner here' : 'Drag the corner to move it · Alt-click removes it');
   }
   if (drag) {
     view.x += e.clientX - drag.x; view.y += e.clientY - drag.y;
@@ -2646,7 +2664,7 @@ loadTimeline = async function () {
   await _loadTimeline9c();
   const n = TL ? TL.events.length : null;
   if (n === evSeen) return;
-  const first = evSeen === null; evSeen = n;
+  const first = evSeen === null; evSeen = n; HZ.clear();
   if (!first && MAPV !== 'natural') loadMapView();
   if (!first && (wFlow || wPond)) loadWater();     // cached: natural over the whole survey doesn't refetch
   if (typeof pondsLeft === 'function') pondsLeft();
@@ -2772,12 +2790,20 @@ finishDraw = async function () {
 const _endDrawM = endDraw;
 endDraw = function () { if (!MS) $('bMeas').classList.remove('on'); _endDrawM(); };
 function natAt([x, y]) { const i = nearest(x, y); return i < 0 ? null : D.z[i]; }
-function desAt([x, y]) {                         // design height, only inside the selected section's design
-  if (!cfOn()) return null;
-  const t = DZ.bearing * Math.PI / 180, dx = x - DZ.origin[0], dy = y - DZ.origin[1];
-  const j = Math.round((dx * Math.sin(t) + dy * Math.cos(t)) / DZ.spacing), i = Math.round((dx * Math.cos(t) - dy * Math.sin(t)) / DZ.spacing);
-  const k = i < 0 || j < 0 || i >= DZ.nv || j >= DZ.nu ? undefined : DZ.cell.get(i * DZ.nu + j);
-  return k === undefined ? null : DZ.nat[k] - DZ.dz[k];
+// natural + finished heights from the app (the whole job's finished ground, like the Design map), cached per point
+const HZ = new Map(); let hzBusy = false, hzDesigns = 0;
+const hzKey = p => p[0].toFixed(1) + ',' + p[1].toFixed(1);
+function hzGet(p) { return HZ.get(hzKey(p)); }
+async function hzFetch(ps) {
+  const need = ps.filter(p => !HZ.has(hzKey(p)));
+  if (!need.length || hzBusy) return;
+  hzBusy = true;
+  const r = await pywebview.api.heights_at(need.map(p => [p[0], p[1]]));
+  hzBusy = false;
+  if (!r.ok) return;
+  if (HZ.size > 500) HZ.clear();
+  need.forEach((p, i) => HZ.set(hzKey(p), {n: r.nat[i], f: r.fin[i]}));
+  hzDesigns = r.designs; draw();
 }
 function msPts() { return drawFor === 'measure' && drawPts ? [...drawPts, ...(drawPts.mouse ? [drawPts.mouse] : [])] : MS; }
 function showMS() {
@@ -2792,15 +2818,23 @@ function showMS() {
   let h = row('Distance', `<b>${L.toFixed(1)} m</b>`);
   if (pts.length > 2) h += row('Last leg', `${leg.toFixed(1)} m`);
   h += row('Bearing', `${brg.toFixed(1)}°`);
-  h += row('Natural', rise(natAt(pts[0]), natAt(b), L));
-  if (pts.length > 2) h += row('Last leg', rise(natAt(a), natAt(b), leg));
-  const d0 = desAt(pts[0]), d1 = desAt(b);
-  if (d0 !== null && d1 !== null) h += row('Design', rise(d0, d1, L));
+  const ends = pts.length > 2 ? [pts[0], a, b] : [pts[0], b]; hzFetch(ends);
+  const H0 = hzGet(pts[0]), HA = hzGet(a), HB = hzGet(b);
+  const nz = (H, p) => H ? H.n : natAt(p);
+  h += row('Natural', rise(nz(H0, pts[0]), nz(HB, b), L));
+  if (pts.length > 2) h += row('Last leg', rise(nz(HA, a), nz(HB, b), leg));
+  if (hzDesigns && H0 && HB) {
+    h += row('Design', rise(H0.f, HB.f, L));
+    if (pts.length > 2 && HA) h += row('Last leg', rise(HA.f, HB.f, leg));
+    const cf = H => { const d = H.n - H.f; return Math.abs(d) < 0.0005 ? 'on natural'
+      : `<b style="color:${d > 0 ? '#ff8a7a' : '#7fb0ff'}">${d > 0 ? 'cut' : 'fill'} ${Math.abs(d).toFixed(3)} m</b>`; };
+    h += row('Start', `${H0.f.toFixed(3)} m · ${cf(H0)}`) + row('End', `${HB.f.toFixed(3)} m · ${cf(HB)}`);
+  }
   if (pts.length > 2) {
     let A = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; A += p[0] * q[1] - q[0] * p[1]; }
     A = Math.abs(A) / 2; h += row('Area', `${(A / 10000).toFixed(2)} ha <span class="hint">(${Math.round(A).toLocaleString()} m², closed)</span>`);
   }
-  box.innerHTML = h + '<div class="hint" style="margin-top:4px">Heights from the nearest survey point · Esc clears</div>';
+  box.innerHTML = h + '<div class="hint" style="margin-top:4px">Design = the finished ground of every section and drain · Esc clears</div>';
   box.style.display = 'block';
 }
 function drawMS() {

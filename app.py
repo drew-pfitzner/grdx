@@ -1069,6 +1069,22 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    def heights_at(self, pts):
+        """Natural and finished heights at map points (x, y m from the survey's south-west corner), for the
+        measure tool. Finished = every designed section and drain, the same ground the Design map shows.
+        designs: how many sections + drains are in it (0 = finished is just natural)."""
+        try:
+            p = np.asarray(pts, float).reshape(-1, 2)
+            e, n = p[:, 0] + self.surf.e0, p[:, 1] + self.surf.n0
+            nat = self._ground("natural")(e, n)
+            if not self.secs:
+                return {"ok": True, "nat": nat.round(4).tolist(), "fin": nat.round(4).tolist(), "designs": 0}
+            f, secs, drs, _ = self._finished()
+            return {"ok": True, "nat": nat.round(4).tolist(), "fin": np.asarray(f(e, n), float).round(4).tolist(),
+                    "designs": len(secs) + len(drs)}
+        except Exception as e:
+            return _err(e)
+
     def relief(self, view="natural", max_edge=80.0):
         """The map's surface as flat-shaded triangles (step 9c). view: natural (the survey's own TIN),
         design (the finished ground: the export TIN, survey + section design points + drains) or diff.
