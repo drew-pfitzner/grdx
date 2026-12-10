@@ -1453,6 +1453,24 @@ class Api:
             return _err(e)
 
 
+def _dark_titlebar():
+    """Paint the macOS title bar the app's background colour (#14181c) with light title text."""
+    try:
+        from AppKit import NSApp, NSAppearance, NSColor
+        from PyObjCTools import AppHelper
+
+        def paint():
+            dark = NSAppearance.appearanceNamed_("NSAppearanceNameDarkAqua")
+            bg = NSColor.colorWithSRGBRed_green_blue_alpha_(0x14 / 255, 0x18 / 255, 0x1c / 255, 1.0)
+            for w in NSApp.windows():
+                w.setAppearance_(dark)
+                w.setTitlebarAppearsTransparent_(True)
+                w.setBackgroundColor_(bg)
+        AppHelper.callAfter(paint)
+    except Exception as e:  # not macOS, or no pyobjc: leave the stock title bar
+        print("title bar:", e)
+
+
 def main():
     if sys.argv[1:] == ["selftest"]:
         api = Api()
@@ -1482,6 +1500,7 @@ def main():
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,
                                    min_size=(1000, 650), background_color="#14181c")
+    window.events.shown += _dark_titlebar
     webview.start(debug="--debug" in sys.argv)
 
 
