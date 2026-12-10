@@ -1,12 +1,53 @@
-# GRDX — plan 4
+# GRDX — plan 5 (from the audit, 2026-12-10)
 
-Plans 1–3 are done: `docs/archive/PLAN-v1.md` (readers → map views, and **what the files tell us**),
-`PLAN-v2.md` (edge blend, water from neighbours, drains + surface in one solve) and `PLAN-v3.md`
-(design as triangles, settings, 3D view, cut:fill with the blend, water chips, rain in 3D). Their
-decisions still hold. Don't re-read them unless the step needs it.
+Plans 1–4 are done: `docs/archive/PLAN-v1.md` … `PLAN-v4.md` (v1 holds **what the files tell us**; v4 is
+the side bar clean-up). Their decisions still hold. Don't re-read them unless the step needs it.
 
-Same way of working: one step per session. Do the next unticked step, test it, tick it, write a
-handover note (5 lines or fewer), stop.
+Same way of working: one step per session. Do the next unticked step, test it on WPN, tick it, write a
+handover note (5 lines or fewer), stop. End with a 2–3 line summary for Drew and a ready-to-paste prompt
+for the next step in a code block.
+
+## The audit in short (WPN, 21 sections, 1 drain, 650 events)
+
+**Is it right in the field? Mostly yes.** Checked against the real job:
+- The `.ezigrade` surface matches the solved design. Away from drains and overlaps the TIN is within
+  3–12 mm of the design grid, and 99 % of the ground is within 3 mm. Near D5 the TIN is lower: that is
+  the drain cut in, as it should be.
+- The exported design drains. Every section resampled from the export at 1 m: no ponds over 2 cm.
+- Balances hit their target within 10 m³. 94 tests pass (the old `lpx` one left out).
+- The LP holds up: slope limits hold between knots (bilinear), and the two-stage solve gives the true
+  best answer when the knot band isn't pressed.
+
+**What could cost money:**
+1. **Overlapping sections.** 5 pairs overlap: S22/S23 899 m², S12/S15 465 m², S8/S17 157, S12/S17 130,
+   S15/S16 21. That ground counts twice in volumes, the later section silently wins in the export, and
+   where the two designs disagree there's a step at the seam (up to ~5 cm in S22).
+2. **Mixed cut : fill ratios.** S12, S13, S14, S15 are at 1.4; every other section is at 1.3. Probably
+   not meant. Ratio is a soil property, so it should be one job number.
+3. **Falls finer than the machine.** Min fall 0.02 % is 4 mm over 20 m. A 2 cm build error (normal RTK
+   plus blade) undoes 100 m of fall. The design drains on paper, but flat parts may hold water on the day.
+4. **Volumes from 5 m points.** The report counts each 5 m cell as flat. On the 1 m TIN, volumes read
+   1–5 % lower (S17 fill 86 vs 82 m³). Fine for planning; worth saying, or counting off the TIN.
+5. **Small sections and the balance.** The 10 m³ tolerance is too loose for tiny sections: S31 (0.3 ha)
+   balanced at 1.79 against a 1.3 target.
+6. **Grid edge.** Past the last cell centre the design is held flat (nearest cell), so a strip up to
+   half a cell wide along the outline has no fall. Small (2–4 mm), but it is where drain sections let
+   water out.
+7. **Unknown: does the controller grade the blend band?** The band lies outside the `#Field` outlines.
+   If the controller only uses design heights inside fields, the blend is ignored on the day.
+
+**Code.** Each action replays the event log ~9 times and deep-copies the whole job per event: 1.8 s of a
+4.4 s S3 preview and 1.3 s of `sections()`, and it grows with history. In `ui/app.html`, `draw` is
+wrapped 5 times, `renderDesign` 5, `load` and `renderList` twice each. The u/v turn to the bearing is
+written out in 6 places, and there are 6 separate per-event caches in `app.py`.
+
+**Speed** (now): sections() 0.9 s · S3 (22.6 ha Drain) preview 4.4 s, 9 HiGHS runs · S12 2.3 s ·
+water on design 0.9 s · relief 1.2 s · job surface 2.3 s. The preview target (< 1 s) is missed on big
+Variable/Drain sections. Without the blend balance S3 is 3.0 s; at 10 m with no balance 0.7 s.
+
+**UX / UI.** The side bar is in good shape after plan 4. What's left is mostly showing numbers as
+pictures in the same colours as the map (cut/fill, limits, achieved range), a pre-flight before
+export, one-click re-solve of everything out of date, and contours (Drew, 2026-12-10).
 
 ## Where things are
 
@@ -30,134 +71,86 @@ Test the UI with headless Chrome against the real `Api`. Use a tiny HTTP bridge 
 in the scratchpad, with `project.PROJECTS` and `project.PREFS` pointed at the copy.
 After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 
+
 ## Steps
 
-### A cleaner side bar (Drew OK'd the clickable mock-up, 2026-12-10)
+Order: things that could cost money in the field first, then speed (makes every later step quicker to
+test), then the screen. **Rule for every step:** a design that was right stays the same unless the step
+is about changing it. Say in the handover note which saved designs changed and by how much.
 
-**The problem.** The side bar shows everything at once, top to bottom: sections, water, the section's
-name/lock/grid, four design methods, presets, slopes, blend, limits, more limits, exits, reset to
-natural, drains and their profile, features, fix a pond, report, export. You scroll past settings for
-methods you aren't using, and tools for making things (draw, import, fix a pond) sit among the settings
-for editing them. Values left over from one section can leak into the next (the S12 Drain bug).
+### A. Right in the field
+- [ ] **F1. Overlaps.** `sections()` finds overlapping pairs (area m²). Job list and the section panel
+  show "Overlaps S23 by 899 m²". `⋯` gets "Trim to neighbours" (cut this outline back by the neighbours'
+  outlines, one `section.edit` event). Drawing or importing a section that overlaps says so in the mode
+  card. Volumes in the report count overlap ground once (the section that wins in the export). Test:
+  WPN copy, trim S23, export has no seam step, S22+S23 volumes stop double counting.
+- [ ] **F2. One cut : fill ratio for the job.** A job ratio (in the Job view, under the totals; saved in
+  `project.json` through an event). Sections use it unless their own is set; a section that differs shows
+  "1.4 (job 1.3)" with a reset. Opening WPN says "4 sections use 1.4, the job uses 1.3" once. Don't
+  re-solve anything on its own: mark the differing sections out of date only when Drew presses "Use job
+  ratio".
+- [ ] **F3. Field tolerance check.** A job setting "Build within ± cm" (default 2). For each designed
+  section, the check finds ground where the design's fall to its exit over 20 m is less than the
+  tolerance (risky flats), and runs water on design + a fixed pattern of ± tolerance bumps (seeded, so
+  it repeats) to report the ponds that could form. Show as a hatched layer and "Risky: 0.6 ha" in the
+  status. Not a limit on the solve, just a warning. Speed: < 1 s on S3.
+- [ ] **F4. Small fixes in the maths.** (a) Balance tolerance `max(10, 0.5 %)` → `max(2 m³, 0.5 %)`
+  and test S31 lands near 1.3. (b) `grid_sampler` past the last cell centre: carry the grade on
+  (linear from the two nearest inside cells) instead of holding it flat; plane methods use
+  `design.heights` exactly. Re-export WPN: the change is only along outlines, ≤ 1 cm.
+- [ ] **F5. Pre-flight before export.** In Finish, before the Export buttons: overlaps, mixed ratios,
+  risky flats, out-of-date sections, drains that can't solve, cells off the survey (`edge_cells`), and
+  "Volumes from the finished surface: cut x, fill y (grid said x′, y′)" counted on a 1 m sample of the
+  export TIN. Each line links to what it is about. Export still works with warnings.
+- [ ] **Drew test (with F5).** Load an export on the tractor and drive into a blend band outside a
+  section. Does the controller show design (not natural) there? If not, export the blend band as its own
+  `#Field` (one ring round each section's band) and test again.
 
-**The idea.** One rule: *the map makes things, the side bar edits what you picked.*
-- **Making** lives on a map toolbar: + Section · + Drain · + Feature ▾ · Measure | Import ▾ | Water ▾ · 3D.
-- **The side bar has two states.** Nothing picked → the *job* (what's here, what's left, export).
-  Something picked → *that thing only* (a section, a drain or a feature), with ← Job at the top.
-  The panel is rebuilt each time you pick, so nothing carries over between sections.
-- **A section shows only its method's settings.** Advanced settings sit folded under one heading.
-- **One status line, one button.** Saved / Preview, let go to save / Out of date → Re-solve /
-  No design fits → Why not?
+### B. Speed and tidy code (no change to any design)
+- [ ] **S1. Replay once per event.** `Log.events()` cached on the log file's size/mtime; `replay_all`
+  cached on the event count, and applying a new event copies only the touched item, not the whole job.
+  `all()`, `features()`, `drains()` share one replay. Targets on WPN: `sections()` < 0.15 s, S3
+  preview ≤ 2.7 s. Timeline / restore / undo tests unchanged.
+- [ ] **S2. Quick drag preview for big Variable/Drain sections.** While a slider is held on a section
+  with more than ~5,000 cells: solve at 10 m, balance from the saved blend shares (no extra rounds),
+  shown as "Preview (10 m)". Let go → the full 5 m solve as now, and the status says when it is done.
+  Also skip the 20 m width pass when the saved design's blend field can be reused (outline unchanged).
+  Target: drag preview < 1 s on S3; full solve unchanged to the mm.
+- [ ] **S3. Tidy.** No behaviour change. Fold the wrapper chains in `ui/app.html` (`draw`,
+  `renderDesign`, `load`, `renderList`, `renderDrains`, …) back into one function each. One `uv(e, n,
+  origin, bearing)` in `surface.py`, used by design, grid_sampler, make_grid and the KML. One per-event
+  cache helper in `app.py` for `_lay`, `_bnd`, `_fin`, `_arr`, `_samplers`, `_relief`. Test: headless
+  Chrome run of the U1–U7 checks, same events; all tests pass; selftest.
 
-```
- Nothing picked (Job)              A section picked
- ┌──────────────────────────┐     ┌──────────────────────────┐
- │ WPN · 6 sections · 2 drn │     │ ← Job    S12  14.4 ha ⋯  │
- │ ● S3   Drain     ✓       │     │ [Best fit|Slopes|Var|Drn]│
- │ ● S12  Plane  out of date│     │ Start from: Preset ▾     │
- │ ● S7   Drain     ✓       │     │ Min fall %   ──●── 0.02  │
- │ ─ Drain 1   0.4 m deep   │     │ Exits  Natural · Place   │
- │ ▢ Borrow 1               │     │        or into Drain 1 ▾ │
- │ Water: 3 ponds left      │     │ Cut : fill   ──●── 1.4   │
- │   (click one to fix it)  │     │ ▸ Limits (2 on)          │
- │ Cut 41k / Fill 30k m³    │     │ ▸ Edges & grid           │
- │ Ready: 5 of 6 ✓          │     │ ✓ Saved · 1.7 s          │
- │ [Report PDF] [.ezigrade] │     │ [Cut/fill map]           │
- └──────────────────────────┘     └──────────────────────────┘
-```
-`⋯` holds Lock, Rename, Reset to natural (all / draw / brush), Delete. Under the status line: cut, fill,
-max cut, and "Show cut/fill on the map". The method buttons read Best fit · Slopes · Variable · Drain,
-with one line under them saying what the method does. A picked feature gets its own small panel too
-(type, what it does, Delete).
-
-**What each method shows** (everything else folds away or hides):
-| Method | Shown | Under "Limits" |
-|---|---|---|
-| Best fit | Cut : fill | – |
-| Set slopes | Main, Cross, Bearing, Cut : fill | – |
-| Variable | Cut : fill | Main/Cross range, Smooth, Max cut/fill, Height, Import, Knots, Hold |
-| Drain | Min fall, Exits / into drain, Water from outside, Cut : fill | as Variable (no Main/Cross min) |
-
-"Edges & grid" (all methods): Blend distance and max %, Balance with the blend, Grid m.
-
-**Rules for every step.** Nothing changes what a design *does*, only where its controls live. Each
-setting still saves through the event log as now. Test on a WPN copy in headless Chrome: same designs,
-same events as before. Keep `ui/app.html` ids where they still fit, so the step stays small.
-**End every step with the prompt for the next one.** After the summary for Drew, give a ready-to-paste
-prompt in a code block for him to use after `/clear`, e.g. "Do step U2 of docs/PLAN.md (side bar
-cleanup). Read the last handover note first." Name the step and anything it must know that isn't
-in the handover note. After U7, the prompt is for whatever Drew adds next, or says the plan is done.
-
-- [x] **U1. Map toolbar for making things.** Move Draw section, Import ▾ (EziGrade sections, survey), Draw
-  drain, Feature ▾ (the four types, each with a one-line help) and Measure into one toolbar on the map. Take them out of the side bar. Escape still
-  stops any tool; the mode card says what the next click does.
-- [x] **U2. Job view and picked view.** Nothing picked: one list of sections, drains and features (with
-  method, state and a tick when saved), plus job totals. Click a row or the map to pick it; ← Job or
-  Escape goes back. Rebuild the picked panel on every pick, and clear exits, drain pick, why-not and
-  preview state (`EXITS`, `exDrain`, `WHY`, `DZ`) so nothing leaks between sections.
-- [x] **U3. Section panel by method.** Show only the method's settings (table above). Presets become
-  "Start from ▾" under the method. Fold Limits and Edges & grid (show "2 on" when any limit is set).
-  Lock, Reset to natural and Delete go in `⋯`. The corner-drag hint shows in the mode card when the
-  mouse is on the outline, not as a line in the panel.
-- [x] **U4. One status line.** Merge `dState`, `whyBox`, `dWork` and Re-solve into one line with at most
-  one button. Also: a slider lets go of keyboard focus when you let go of it, so arrow keys pan the map
-  and don't nudge Main % and save a design each press (seen in the S12 history).
-- [x] **U5. Water and ponds on the map.** Water settings (lines ≥ ha, ponds ≥ cm, survey/section) go in
-  the toolbar's Water ▾ pop-up, with Flow and Ponds on/off. Fix a pond starts by clicking a pond on the map: a pop-up beside it
-  with Suggest / Fit to my limits, the method and its few limits, then click where the water goes.
-  The Job view shows "3 ponds left" as a link to them.
-- [x] **U6. Finish in the Job view.** Ready list: each section designed and not out of date, ponds
-  left, drains solved. Then Report (PDF, CSV) and Export (.ezigrade, all files), with what will be
-  left out said beside the button. Drain panel gets the same tidy: Profile, Cross section and Report
-  as folds, `⋯` for CSV and Delete.
-- [x] **U7. Help that stays out of the way.** Drop the ⓘ Explain lines. Each label shows its help on
-  hover. An empty Job view says the three first moves: import or draw a section, pick it, pick a
-  method. Drew tries a whole job from scratch on WPN and lists anything that still makes him hunt.
+### C. Screen
+- [ ] **C1. Contours (Drew, 2026-12-10).** A Contours button in the view group with a step picker
+  (0.05 · 0.1 · 0.25 · 0.5 · 1 m, or type one) and a heavier line every 5th, labelled with the height.
+  Follows Natural / Design / Difference (Difference = cut/fill lines, 0 drawn bold). Api sends one height
+  grid per view (cached per event, from the same ground as the relief); the lines are worked out in the
+  page (marching squares), so changing the step is instant. Painted through `layer()` like the surface.
+  Also in the 3D view, and as a folder in the KML export. Test: WPN, 0.1 m on natural matches the
+  relief shading; step change < 100 ms.
+- [ ] **C2. Numbers as pictures.** In the section panel, all in the map's cut/fill colours:
+  (a) Cut : fill as one bar (cut | fill widths in m³) with a tick at the target ratio, in place of the
+  bare numbers in `#dSum`. (b) Under Limits, a small depth histogram of cut and fill with the max cut /
+  max fill lines on it, so you can see how much ground sits on a limit. (c) Main % and Cross % min/max
+  as a bar with the achieved range (`lGot`) drawn inside it. (d) Smooth said in words beside the box:
+  "grade may change 0.1 % per 100 m".
+- [ ] **C3. Re-solve what's out of date, and one set of state marks.** Job view: "Re-solve 3 out of
+  date" runs them in order (locked neighbours first) with a progress line, one event each. One mark per
+  state used everywhere (job list, ready list, map label): ✓ saved · ◐ preview · ↻ out of date ·
+  ✕ no design fits · ○ no design, coloured the same way each time.
 
 ## Open
-
-- **Drew test:** load an `.ezigrade` from GRDX onto the tractor controller (from plan 1, step 8).
+- **Drew test:** load an `.ezigrade` from GRDX onto the tractor controller (from plan 1, step 8). Do it
+  with the blend test in step F5.
 - **Drew check:** is the "Show grid" button (section heights before a design) still wanted?
-- **Drew check:** map pan and zoom feel smooth now (see the note below)?
 - **Drew test (U7):** try a whole job from scratch on WPN and list anything that still makes you hunt.
+- **Drew check:** were the 1.4 ratios on S12–S15 meant? (F2 asks once, but worth knowing first.)
 
 ## Handover notes
 
-**Smooth pan and zoom (2026-12-10).** Each pan step used to redraw every surface triangle (44k, ~23 ms) or survey dot (22k, ~27 ms) once per mouse event. Now `layer()` paints a heavy layer (surface, design patch, dots) into a canvas 20 % bigger than the screen each side; while moving (`moved()`, from drag and wheel) it is only shifted and scaled, and painted sharp 150 ms after it stops or when it runs off its edge. `draw()` is coalesced to one per frame (`drawNow` is the sync one).
-WPN copy, headless Chrome: a moving frame 1.3–1.8 ms (was 24–28); moving and settled pictures line up. Tests 91 pass (`lpx` old); selftest OK.
-Gotcha: while moving, layers look a touch soft and line widths scale; they sharpen on stop. `tinPaint(R, g, …)` now paints into a given canvas; use `tinBlit(R, alpha)` to draw.
-Files: ui/app.html (`layer`, `moved`, `tinBlit`, draw coalescing, dots), docs/.
-
-**U1 map toolbar (2026-12-10).** `#top` is now + Section · + Drain · + Feature ▾ · Measure | Import ▾ | Water ▾ · 3D, then the view group (Natural/Design/Difference, Profile, Surface, Satellite), which wraps to a 2nd row on narrow windows. Pop-ups `#ftPop` (4 types + help), `#impPop` (`ezSel`, `src`), `#watPop` (`bFlow`, `bPond`); `popClose()`, Esc or a click outside closes them. Side bar lost Draw section, the EziGrade select, Draw drain and the feature buttons (lists stay).
-Mode card is `#toolc` via `toolCard(text|null)` with Stop (Esc); `#mode` is now only the `flash()` toast. Both, and `#meas`, stack in `#tops`; it and `#hover`/`#v3bar` sit at `var(--below)`, set in `size()` from the toolbar's height.
-Tested on a WPN copy, headless Chrome: draw section, No-go, drain, EziGrade import all make their events; Esc/Stop/outside click; no JS errors. Tests 91 pass (`lpx` old); selftest OK.
-Gotcha: water line/pond settings are still in the side bar; U5 moves them into `#watPop`. Files: ui/app.html, docs/PLAN.md.
-
-**U2 job / picked view (2026-12-10).** `#panel` gets class `pk` + `pk-sec|pk-drn|pk-ft` from `renderPanel()` (end of script 2); `.jobv` blocks (list, totals, water, fix a pond, report) hide when picked, and `#pkBar` shows ← Job, name, kind. One `#jobList` holds `#secs`, `#drList`, `#ftList`; section rows show method, state, ✓ when saved (no ✕ any more: Delete stays in the panel). Features are pickable now (`ftSel`, `pickFeature`, `hitFeature`; map click inside an area or near a line, on top of sections) with their own `#ftDetail` (help, depth/height, Delete).
-Every pick runs `clearPick()`: `EXITS`, `EXFOR`, `placeExit`, `WHY`, `DZ`, `queued`, `exDrain`, brush, and the state boxes. `toJob()` is ← Job, Esc and an empty map click.
-Tested on a WPN copy, headless Chrome: S12 exits + drain + why-not planted, then S7 picked shows only S7's own exit; pick/Esc/← Job/map clicks for section, drain, feature; picks made no events (348 → 351 = the 3 things I made); no JS errors. Tests 91 pass (`lpx` old); selftest OK.
-Gotcha: hidden rows still answer `.click()`, and their `innerText` starts with ✓. Files: ui/app.html, docs/PLAN.md.
-
-**U3 section panel by method (2026-12-10).** `#design` gets `m-none|bestfit|plane|lp|drain` (wrapper at the end of script 3; follows `WHY`'s method when no design fits) and CSS hides the rest: `.pl` rows (Main, Cross) only for Slopes; `#bearBox` for Slopes, and moved into `#bearSlot` under Limits for Variable (it still sets the grid's bearing); Drain hides the main/cross min boxes. `#mWhat` says what the method does; the preset select reads "Start from…".
-Folds: `#limF` (all limits, old More limits merged in, `#limOn` = "(n on)" vs `BASE_DEF`) inside `#lpBox`, and `#edgeF` (blend, balance, Grid m + Show grid). `⋯` (`#bMenu` → `#dMenu`) holds Lock, Reset to natural, Delete; it closes on every pick. Corner/mid-dot hint now in the mode card via `hintCard()` (class `hintc`, no Stop), only when no tool is on.
-Tested on a WPN copy, headless Chrome: drain/best fit/slopes/variable/no design/locked each show only their rows; picks made 0 events, 3 edits made 3; the ★ preset's max cut shows as "(1 on)"; hint on/off/← Job; no JS errors. Tests 91 pass (`lpx` old); selftest OK.
-Gotcha: `getClientRects()` says a closed `<details>`'s contents are visible; test with `checkVisibility()`. Files: ui/app.html, docs/PLAN.md.
-
-**U4 one status line (2026-12-10).** `#dStatus` = `#dState` + one button `#bStat`, both set only by `renderStatus()` (last `renderDesign` wrapper, script 3; `renderWhy` calls it) via `sayStatus(text, cls, [label, fn])`: Locked · No design fits → Why not? · Working out why… · No design yet · Out of date (outline moved, or a joined section changed) → Re-solve · Click to place an exit · Preview · let go to save · ✓ Saved · 0.3 s. `#whyBox` now holds only the fix buttons. Under it `#dSum` (cut, fill m³ with blend, max cut) and `#bCF` is a "Show cut/fill on the map" checkbox; `#bResolve` is gone (map stats card keeps its own Re-solve).
-Slider fix: any `type=range` blurs on `pointerup`; arrow keys (not in a box, not 3D) now pan the map, Shift for bigger steps.
-Tested on a WPN copy, headless Chrome: saved/preview/let go/stale → Re-solve (1 event)/hinge/no fit → Why not? → fixes/locked/pick clears it; focus on rMain + release → body, 3 arrows moved the map, 0 events. Tests 91 pass (`lpx` old); selftest OK.
-Files: ui/app.html, docs/PLAN.md.
-
-**U5 water and ponds on the map (2026-12-10).** `#watPop` (Water ▾) now holds everything water: Flow/Ponds, Lines ≥ ha, Ponds ≥ cm, survey/section, `#wSum` and the pond list (a row goes to that pond). Side bar `#water` and `#pfSec` are gone; the Job view has `#pondsLeft` ("n ponds left" = ponds on the finished ground with their deepest point in a section, `pondsLeftNow()` via `waterGet('survey','design')`; the link cycles them, switching the map to Design).
-Clicking a shown pond (before the section under it) opens `#pondPop` beside it (`openPond`/`closePond`/`goPond`, kept beside the pond in `drawPondFix`), already waiting for the exit click; Drain ≤ hides for Fit. Esc stops the exit pick, and closes it if no exit yet; Discard/✕/empty map click close it.
-Tested on a WPN copy, headless Chrome: settings change the water; pond → pop → exit → preview → pan follows → Discard (0 events) → Esc; S6 click still picks; ponds-left link → pond 97 in S12 on Design; Accept → 1 event, S13 picked, pop closed. Tests 91 pass (`lpx` old); selftest OK.
-Gotcha: the fix finds its pond on its own coarser window, so a big flat pond can come back smaller than the pop-up says (pond 1: 6.76 ha shown, 1.45 ha fixed). Files: ui/app.html, docs/PLAN.md.
-
-**U6 finish in the Job view (2026-12-10).** `#report` is now "Finish": `#readyN` "Ready: n of m" (✓ only if no ponds left too; `readyHead()`, also called by `pondsLeftNow`), `#readySec` / `#readyDr` (names not ready are links that pick them) and `#pondsLeft` moved inside `#ready`. `renderReady()` runs from `loadReport()` off SECS/DRS, no new Api. Report PDF/CSV row, table folded in `#repF`; Export row with `#expLeft` (left out = out-of-date sections + drains that can't solve; no design = natural; stale drain = last saved floor), `#expHint` only after an export.
-Drain panel: name + `⋯` (`#drMenuB` → `#drMenu`: CSV, Delete; closes on every pick), Cut into, Spoil, `#drState`, then folds Report (open), Profile, Cross section.
-Tested on a WPN copy (+ a drain, S6 moved, an undesigned section), headless Chrome: ready/left-out text right, links pick, folds/⋯, export skips S6, 0 events, no JS errors. Tests 91 pass (`lpx` old); selftest OK.
-Files: ui/app.html, docs/PLAN.md.
-
-**U7 help on hover (2026-12-10).** The 18 `.help` lines and ⓘ Explain (`bHelp`, `setExplain`, `body.explain`) are gone; each line's words are now its label's `title` (exIn and Balance kept their longer titles; Blend got both). Labels/hints with a title show the `help` cursor. Empty Job view `#nosecs` lists the three first moves; Finish hides with no sections or drains.
-Tested on a WPN copy and an empty one, headless Chrome: start list shows, Finish hidden; S12/S3 panels fine, 0 events, no JS errors; U6 test still passes. Tests 91 pass (`lpx` old); selftest OK.
-Left for Drew: the whole-job try (in Open). Plan 4 side bar steps are done. Files: ui/app.html, docs/PLAN.md.
+**Audit (2026-12-10).** No code changed. Checks were run on WPN with scripts in the scratchpad: export
+TIN vs design grid at 1 m, ponds on the exported design, overlap areas, saved ratios, timings with
+cProfile. Findings are at the top of this file; plan 4 is now `docs/archive/PLAN-v4.md`.
+Files: docs/PLAN.md, docs/archive/PLAN-v4.md.

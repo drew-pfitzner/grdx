@@ -1,6 +1,6 @@
 # GRDX — session rules
 
-Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`** (plan 4; plans 1–3 are done, in `docs/archive/`). Build one step per session.
+Drew's own EziGrade replacement (app name GRDX; the folder is still `Landform/`, the package is `grdx/`). **The plan is `docs/PLAN.md`** (plan 5, from the Dec 2026 audit; plans 1–4 are done, in `docs/archive/`). Build one step per session.
 
 ## Each session
 1. Read `docs/PLAN.md`. Skim "Where things are". Read closely only the next unticked step and the
