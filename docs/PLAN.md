@@ -32,7 +32,83 @@ After any code change, run `./build_app.sh` (GRDX.app) and `GRDX selftest`.
 
 ## Steps
 
-(None yet. Drew adds the next ones.)
+### A cleaner side bar (Drew OK'd the clickable mock-up, 2026-12-10)
+
+**The problem.** The side bar shows everything at once, top to bottom: sections, water, the section's
+name/lock/grid, four design methods, presets, slopes, blend, limits, more limits, exits, reset to
+natural, drains and their profile, features, fix a pond, report, export. You scroll past settings for
+methods you aren't using, and tools for making things (draw, import, fix a pond) sit among the settings
+for editing them. Values left over from one section can leak into the next (the S12 Drain bug).
+
+**The idea.** One rule: *the map makes things, the side bar edits what you picked.*
+- **Making** lives on a map toolbar: + Section · + Drain · + Feature ▾ · Measure | Import ▾ | Water ▾ · 3D.
+- **The side bar has two states.** Nothing picked → the *job* (what's here, what's left, export).
+  Something picked → *that thing only* (a section, a drain or a feature), with ← Job at the top.
+  The panel is rebuilt each time you pick, so nothing carries over between sections.
+- **A section shows only its method's settings.** Advanced settings sit folded under one heading.
+- **One status line, one button.** Saved / Preview, let go to save / Out of date → Re-solve /
+  No design fits → Why not?
+
+```
+ Nothing picked (Job)              A section picked
+ ┌──────────────────────────┐     ┌──────────────────────────┐
+ │ WPN · 6 sections · 2 drn │     │ ← Job    S12  14.4 ha ⋯  │
+ │ ● S3   Drain     ✓       │     │ [Best fit|Slopes|Var|Drn]│
+ │ ● S12  Plane  out of date│     │ Start from: Preset ▾     │
+ │ ● S7   Drain     ✓       │     │ Min fall %   ──●── 0.02  │
+ │ ─ Drain 1   0.4 m deep   │     │ Exits  Natural · Place   │
+ │ ▢ Borrow 1               │     │        or into Drain 1 ▾ │
+ │ Water: 3 ponds left      │     │ Cut : fill   ──●── 1.4   │
+ │   (click one to fix it)  │     │ ▸ Limits (2 on)          │
+ │ Cut 41k / Fill 30k m³    │     │ ▸ Edges & grid           │
+ │ Ready: 5 of 6 ✓          │     │ ✓ Saved · 1.7 s          │
+ │ [Report PDF] [.ezigrade] │     │ [Cut/fill map]           │
+ └──────────────────────────┘     └──────────────────────────┘
+```
+`⋯` holds Lock, Rename, Reset to natural (all / draw / brush), Delete. Under the status line: cut, fill,
+max cut, and "Show cut/fill on the map". The method buttons read Best fit · Slopes · Variable · Drain,
+with one line under them saying what the method does. A picked feature gets its own small panel too
+(type, what it does, Delete).
+
+**What each method shows** (everything else folds away or hides):
+| Method | Shown | Under "Limits" |
+|---|---|---|
+| Best fit | Cut : fill | – |
+| Set slopes | Main, Cross, Bearing, Cut : fill | – |
+| Variable | Cut : fill | Main/Cross range, Smooth, Max cut/fill, Height, Import, Knots, Hold |
+| Drain | Min fall, Exits / into drain, Water from outside, Cut : fill | as Variable (no Main/Cross min) |
+
+"Edges & grid" (all methods): Blend distance and max %, Balance with the blend, Grid m.
+
+**Rules for every step.** Nothing changes what a design *does*, only where its controls live. Each
+setting still saves through the event log as now. Test on a WPN copy in headless Chrome: same designs,
+same events as before. Keep `ui/app.html` ids where they still fit, so the step stays small.
+
+- [ ] **U1. Map toolbar for making things.** Move Draw section, Import ▾ (EziGrade sections, survey), Draw
+  drain, Feature ▾ (the four types, each with a one-line help) and Measure into one toolbar on the map. Take them out of the side bar. Escape still
+  stops any tool; the mode card says what the next click does.
+- [ ] **U2. Job view and picked view.** Nothing picked: one list of sections, drains and features (with
+  method, state and a tick when saved), plus job totals. Click a row or the map to pick it; ← Job or
+  Escape goes back. Rebuild the picked panel on every pick, and clear exits, drain pick, why-not and
+  preview state (`EXITS`, `exDrain`, `WHY`, `DZ`) so nothing leaks between sections.
+- [ ] **U3. Section panel by method.** Show only the method's settings (table above). Presets become
+  "Start from ▾" under the method. Fold Limits and Edges & grid (show "2 on" when any limit is set).
+  Lock, Reset to natural and Delete go in `⋯`. The corner-drag hint shows in the mode card when the
+  mouse is on the outline, not as a line in the panel.
+- [ ] **U4. One status line.** Merge `dState`, `whyBox`, `dWork` and Re-solve into one line with at most
+  one button. Also: a slider lets go of keyboard focus when you let go of it, so arrow keys pan the map
+  and don't nudge Main % and save a design each press (seen in the S12 history).
+- [ ] **U5. Water and ponds on the map.** Water settings (lines ≥ ha, ponds ≥ cm, survey/section) go in
+  the toolbar's Water ▾ pop-up, with Flow and Ponds on/off. Fix a pond starts by clicking a pond on the map: a pop-up beside it
+  with Suggest / Fit to my limits, the method and its few limits, then click where the water goes.
+  The Job view shows "3 ponds left" as a link to them.
+- [ ] **U6. Finish in the Job view.** Ready list: each section designed and not out of date, ponds
+  left, drains solved. Then Report (PDF, CSV) and Export (.ezigrade, all files), with what will be
+  left out said beside the button. Drain panel gets the same tidy: Profile, Cross section and Report
+  as folds, `⋯` for CSV and Delete.
+- [ ] **U7. Help that stays out of the way.** Drop the ⓘ Explain lines. Each label shows its help on
+  hover. An empty Job view says the three first moves: import or draw a section, pick it, pick a
+  method. Drew tries a whole job from scratch on WPN and lists anything that still makes him hunt.
 
 ## Open
 
