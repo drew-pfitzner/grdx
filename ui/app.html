@@ -476,22 +476,50 @@ function fit() {
 }
 const sx = x => view.x + x * view.s, sy = y => view.y - y * view.s;   // map metres → screen px
 
+// Fast pan and zoom: a heavy layer is painted once into a canvas a bit bigger than the screen. While the
+// map moves it is only shifted and scaled; it is painted fresh when the map stops (or runs off its edge).
+let MOVING = false, moveT = 0, DOTS = {};
+function moved() {                       // call on every pan / zoom step
+  MOVING = true; clearTimeout(moveT);
+  moveT = setTimeout(() => { MOVING = false; draw(); }, 150);
+  draw();
+}
+function layer(L, key, paint, alpha = 1) {   // paint(g, x0, y0, x1, y1): draw in screen px, skip what is outside the box
+  const dpr = devicePixelRatio || 1, W = innerWidth, H = innerHeight, mx = Math.round(W * 0.2), my = Math.round(H * 0.2);
+  let k = 0, ox = 0, oy = 0;
+  if (L.c && L.key === key && L.dpr === dpr && L.W === W && L.H === H) {
+    k = view.s / L.v.s; ox = view.x - (L.v.x + mx) * k; oy = view.y - (L.v.y + my) * k;
+    const exact = Math.abs(k - 1) < 1e-9 && Math.abs(ox + mx) < 0.01 && Math.abs(oy + my) < 0.01;
+    const covered = ox <= 0.5 && oy <= 0.5 && ox + (W + 2 * mx) * k >= W - 0.5 && oy + (H + 2 * my) * k >= H - 0.5;
+    if (!exact && !(MOVING && covered && k > 0.5 && k < 2)) k = 0;
+  }
+  if (!k) {
+    const c = L.c || document.createElement('canvas');
+    c.width = Math.round((W + 2 * mx) * dpr); c.height = Math.round((H + 2 * my) * dpr);
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, dpr * mx, dpr * my);
+    paint(g, -mx, -my, W + mx, H + my);
+    Object.assign(L, {c, key, dpr, W, H, v: {...view}}); k = 1; ox = -mx; oy = -my;
+  }
+  ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * ox, dpr * oy); ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(L.c, 0, 0); ctx.restore();
+}
+
 function draw() {
   const r = devicePixelRatio || 1;
   ctx.setTransform(r, 0, 0, r, 0, 0);
   ctx.fillStyle = '#14181c'; ctx.fillRect(0, 0, innerWidth, innerHeight);
   if (!D) return;
   if (typeof drawSat === 'function') drawSat();
-  const n = D.x.length, dot = Math.max(1.5, Math.min(6, view.s * 2.2));
-  ctx.globalAlpha = typeof SAT_ON !== 'undefined' && SAT_ON ? 0.55 : 1;
   const surf = typeof drawRelief === 'function' && drawRelief();     // Surface view replaces the dots
-  for (let i = 0; i < (surf ? 0 : n); i++) {
-    const px = sx(D.x[i]), py = sy(D.y[i]);
-    if (px < -dot || py < -dot || px > innerWidth + dot || py > innerHeight + dot) continue;
-    ctx.fillStyle = cols[i];
-    ctx.fillRect(px - dot / 2, py - dot / 2, dot, dot);
-  }
-  ctx.globalAlpha = 1;
+  if (!surf) layer(DOTS, cols, (g, x0, y0, x1, y1) => {
+    const n = D.x.length, dot = Math.max(1.5, Math.min(6, view.s * 2.2));
+    for (let i = 0; i < n; i++) {
+      const px = sx(D.x[i]), py = sy(D.y[i]);
+      if (px < x0 - dot || py < y0 - dot || px > x1 + dot || py > y1 + dot) continue;
+      g.fillStyle = cols[i];
+      g.fillRect(px - dot / 2, py - dot / 2, dot, dot);
+    }
+  }, typeof SAT_ON !== 'undefined' && SAT_ON ? 0.55 : 1);
   drawGrid();
   drawDesign();
   drawWhy();
@@ -773,7 +801,7 @@ addEventListener('mousemove', e => {
   }
   if (drag) {
     view.x += e.clientX - drag.x; view.y += e.clientY - drag.y;
-    drag = {x: e.clientX, y: e.clientY}; draw(); return;
+    drag = {x: e.clientX, y: e.clientY}; moved(); return;
   }
   if (!D) return;
   const i = nearest((e.clientX - view.x) / view.s, (view.y - e.clientY) / view.s), h = document.getElementById('hover');
@@ -788,7 +816,7 @@ cv.addEventListener('wheel', e => {
   const k = Math.exp(-e.deltaY * 0.002);
   view.x = e.clientX - (e.clientX - view.x) * k;
   view.y = e.clientY - (e.clientY - view.y) * k;
-  view.s *= k; draw();
+  view.s *= k; moved();
 }, {passive: false});
 cv.addEventListener('dblclick', e => {
   if (drawPts) { drawPts.pop(); finishDraw(); return; }   // the dblclick's 2nd click added a corner
@@ -1015,9 +1043,7 @@ function drawDesign() {
     const diff = typeof MAPV !== 'undefined' && MAPV === 'diff', key = diff ? 'Rd' : 'Rh';
     if (!Z[key]) Z[key] = tinPrep({...Z.patch, val: diff ? Z.patch.dz : Z.patch.val, view: diff ? 'diff' : 'design',
                                    dz_scale: diff && RLD && RLD.dz_scale ? RLD.dz_scale : Z.lim});
-    const c = tinPaint(Z[key]);
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = typeof SAT_ON !== 'undefined' && SAT_ON ? 0.7 : 1;
-    ctx.drawImage(c, 0, 0); ctx.restore();
+    tinBlit(Z[key], typeof SAT_ON !== 'undefined' && SAT_ON ? 0.7 : 1);
     if (Z === DZ && Z.check) {
       const t = Z.bearing * Math.PI / 180, h = Z.spacing * view.s / 2 + 0.3;
       drawDrain(Z, Math.sin(t), -Math.cos(t), Math.cos(t), Math.sin(t), h);
@@ -2256,33 +2282,29 @@ function tinPrep(r) {                 // decode once; group triangles by colour 
     (by.get(key) || by.set(key, []).get(key)).push(k);
   }
   r.groups = [...by].map(([key, idx]) => ({css: `rgb(${key >> 16},${(key >> 8) & 255},${key & 255})`, idx}));
-  r.cache = null; return r;
+  r.L = {}; return r;
 }
-function tinPaint(R) {                // into an off-screen canvas for this view; pans and hovers reuse it
-  const dpr = devicePixelRatio || 1, key = [view.x, view.y, view.s, innerWidth, innerHeight, dpr].join();
-  if (R.cache && R.cacheKey === key) return R.cache;
-  const c = R.cache || document.createElement('canvas');
-  c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr);
-  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.lineJoin = 'round'; g.lineWidth = 0.7;
-  const X = R.X, Y = R.Y, T = R.T, W = innerWidth, H = innerHeight;
+function tinBlit(R, alpha) {          // painted through layer(): pans, zooms and hovers reuse the picture
+  layer(R.L, R, (g, x0, y0, x1, y1) => tinPaint(R, g, x0, y0, x1, y1), alpha);
+}
+function tinPaint(R, g, x0, y0, W, H) {
+  g.lineJoin = 'round'; g.lineWidth = 0.7;
+  const X = R.X, Y = R.Y, T = R.T;
   for (const {css, idx} of R.groups) {
     g.beginPath();
     for (const k of idx) {
       const a = T[3 * k], b = T[3 * k + 1], d = T[3 * k + 2];
       const ax = sx(X[a]), ay = sy(Y[a]), bx = sx(X[b]), by = sy(Y[b]), cx = sx(X[d]), cy = sy(Y[d]);
-      if (Math.max(ax, bx, cx) < 0 || Math.min(ax, bx, cx) > W || Math.max(ay, by, cy) < 0 || Math.min(ay, by, cy) > H) continue;
+      if (Math.max(ax, bx, cx) < x0 || Math.min(ax, bx, cx) > W || Math.max(ay, by, cy) < y0 || Math.min(ay, by, cy) > H) continue;
       g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(cx, cy); g.closePath();
     }
     g.fillStyle = g.strokeStyle = css; g.fill(); g.stroke();      // the stroke hides the hairline seams
   }
-  R.cache = c; R.cacheKey = key; return c;
 }
 function drawRelief() {
   const R = MAPV !== 'natural' && RLD ? RLD : SURF_ON ? RL : null;   // design / difference always fill
   if (!R) return false;
-  const c = tinPaint(R);
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = SAT_ON ? 0.7 : 1;
-  ctx.drawImage(c, 0, 0); ctx.restore(); return true;
+  tinBlit(R, SAT_ON ? 0.7 : 1); return true;
 }
 async function setSurf(on) {
   SURF_ON = on; $('bSurf').classList.toggle('on', on);
@@ -3017,6 +3039,10 @@ $('v3Top').onclick = () => { V3.cam.el = 89; v3Draw(); };
 })();
 { const _ss = setSecs; setSecs = function (r) { const ok = _ss(r); if (V3.on) v3Load(); return ok; }; }
 { const _ld = loadDrains; loadDrains = async function (...a) { const out = await _ld(...a); if (V3.on) v3Load(); return out; }; }
+
+// One map draw per screen frame, however many mouse events come in between.
+const drawNow = draw; let drawRaf = 0;
+draw = function () { if (!drawRaf) drawRaf = requestAnimationFrame(() => { drawRaf = 0; drawNow(); }); };
 </script>
 </body>
 </html>
