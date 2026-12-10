@@ -33,6 +33,7 @@ from grdx import profile as prof
 from grdx.surface import inside, on_survey
 from grdx import blend
 from grdx import inflow
+from grdx import fieldcheck
 
 UI = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "ui" / "app.html"
 READABLE = (".path", ".ezigrade", ".cdsdat")
@@ -102,7 +103,7 @@ class Api:
                         "overlaps": o.get("pairs", []), "overlap_lost": o.get("lost")})
         ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
         return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out, blends=self._blend_stats()),
-                "events": self._ev(), "job": self.secs.ratio_mix(allsec)}
+                "events": self._ev(), "job": {**self.secs.ratio_mix(allsec), "tol_cm": self.secs.tolerance_cm()}}
 
     def _overlaps(self):
         """{section id: {"pairs": [{id, name, m2}], "lost": {...} | None}}. Where two sections overlap, the
@@ -202,6 +203,34 @@ class Api:
     def set_job_ratio(self, ratio):
         """The job's cut : fill (an event). Sections keep their own until "Use job ratio"."""
         return self._do(self.secs and self.secs.set_job_ratio, ratio)
+
+    def set_tolerance(self, cm):
+        """F3: Build within ± cm, for the field check (an event)."""
+        return self._do(self.secs and self.secs.set_tolerance, cm)
+
+    def field_check(self, sid):
+        """F3: risky flats and ponds that could form when this section's saved design is built ± the
+        tolerance. Cells on the section grid, like water(). Cached per event."""
+        try:
+            tol = self.secs.tolerance_cm()
+            key = (self._ev(), sid, tol)
+            if (hit := self._hit("fchk", key)) is not None:
+                return hit
+            t = time.time()
+            L = next((L for L in self._layers() if L["id"] == sid), None)
+            if L is None:
+                return {"ok": True, "sid": sid, "none": True, "tol_cm": tol}
+            g = L["g"]
+            r = fieldcheck.check(L["d"], g.mask, g.spacing, tol / 100)
+            xy = lambda i, j: [round(float(g.e[i, j] - self.surf.e0), 2), round(float(g.n[i, j] - self.surf.n0), 2)]
+            out = {"ok": True, "sid": sid, "tol_cm": tol, "key": f"{key[0]}:{sid}:{tol}",
+                   "origin": xy(0, 0), "bearing": g.bearing, "spacing": g.spacing, "nu": g.nu, "nv": g.nv,
+                   "risky": np.flatnonzero(r["risky"].ravel()).tolist(), "pond": np.flatnonzero(r["pond"].ravel()).tolist(),
+                   **{k: round(r[k], 2) for k in ("risky_ha", "pond_ha", "ha")}, "ponds": r["ponds"],
+                   "pond_m3": round(r["pond_m3"]), "ms": round((time.time() - t) * 1000)}
+            return self._keep("fchk", key, out)
+        except Exception as e:
+            return _err(e)
 
     def use_job_ratio(self):
         """Sections on another ratio take the job's and go out of date (one event each; nothing re-solved)."""

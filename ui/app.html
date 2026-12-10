@@ -161,6 +161,7 @@
   #ready .ok, #expLeft .ok { color:#6fd08c; } #ready .od, #expLeft .od { color:#f0c050; }
   #ready a, #expLeft a { color:#7fd4ff; cursor:pointer; text-decoration:underline; }
   .jobR { color:#f0c050; cursor:pointer; font-size:11px; white-space:nowrap; } .jobR:empty { display:none; }
+  #fChk a { color:#7fd4ff; cursor:pointer; text-decoration:underline dotted; } #fChk .w { color:#f0c050; }
   #report h4 { margin:4px 0 0; font-size:11px; text-transform:uppercase; letter-spacing:.7px; color:var(--dim); font-weight:600; flex:1; }
   #toolc.hintc { background:#2a2f35; color:var(--text); font-weight:500; padding:7px 14px; } #toolc.hintc button { display:none; }
   .ctl2 { display:grid; grid-template-columns:64px 1fr 1fr; gap:6px; align-items:center; }
@@ -425,6 +426,7 @@
       </div></details>
       <div id="dStatus"><span id="dState"></span><button id="bStat" style="display:none"></button></div>
       <div id="dSum"></div>
+      <div class="hint" id="fChk" title="Will it still drain when built a little off? Risky = falls less than the build tolerance over 20 m. Ponds = water on the design with ± tolerance bumps every 20 m"></div>
       <label class="hint" id="cfRow"><input type="checkbox" id="bCF"> Show cut/fill on the map</label>
       <div id="dWork"></div>
       <div id="whyBox"></div>
@@ -475,6 +477,7 @@
       <div class="hint" id="repHint"></div></div></details>
     <div class="row2" id="jobRatio"><label title="Dirt dug ÷ dirt placed, for the whole job (a soil property). New sections start on it">Job cut : fill</label>
       <input type="number" id="jRatio" step="0.05" min="0.5" max="3" style="width:58px">
+      <label title="How close the machine builds to the design (RTK plus blade). The field check warns where that could hold water">Build within ±</label><input type="number" id="jTol" step="0.5" min="0.2" max="20" style="width:46px"><span class="hint">cm</span>
       <button id="bUseJob" title="Sections on another ratio take the job's and go out of date. Nothing is solved until you re-solve them">Use job ratio</button></div>
     <div class="hint" id="jrHint"></div>
     <div class="row2"><h4>Export</h4>
@@ -600,7 +603,7 @@ function drawNow() {
   drawGrid();
   drawDesign();
   drawWhy();
-  drawWater();
+  drawWater(); drawFChk();
   drawPondFix();
   drawSections();
   drawGhost();
@@ -2429,6 +2432,7 @@ AFTER_SECS.push(() => loadReport());
 let JR = {ratio: 1.4, set: false, differ: []};
 function renderJobRatio() {
   if (document.activeElement !== $('jRatio')) $('jRatio').value = JR.ratio;
+  if (document.activeElement !== $('jTol')) $('jTol').value = JR.tol_cm ?? 2;
   const n = JR.differ.length;
   $('bUseJob').style.display = n ? '' : 'none';
   $('jrHint').innerHTML = !n ? '' : `<span style="color:#f0c050">⚠ ${n} section${n > 1 ? 's' : ''} on another ratio: ` +
@@ -2452,6 +2456,51 @@ $('jRatio').onchange = async () => {
 $('bUseJob').onclick = async () => {
   const r = await pywebview.api.use_job_ratio();
   if (setSecs(r)) flash(r.result.length ? `${r.result.length} section(s) now on ${JR.ratio} and out of date: re-solve them` : 'Nothing to change (locked sections keep theirs)');
+};
+// ----- Plan 5 F3: field tolerance check on the picked section's saved design -----
+let FC = null, fcShow = false, fcReq = 0;
+async function loadFChk() {
+  const s = sel(), el = $('fChk');
+  if (!s || !s.design || s.design.stale) { FC = null; el.innerHTML = ''; draw(); return; }
+  const req = ++fcReq, r = await pywebview.api.field_check(s.id);
+  if (req !== fcReq || !r.ok) return;
+  if (r.none) { FC = null; el.innerHTML = ''; draw(); return; }
+  if (!FC || FC.key !== r.key) { FC = r; FC.img = null; }
+  const bad = r.risky_ha > 0.005 || r.ponds;
+  el.innerHTML = `Field check ± ${r.tol_cm} cm: ` + (!bad ? '<span style="color:#6fd08c">drains</span>' :
+    `<span class="w">risky ${r.risky_ha.toFixed(2)} ha</span>` + (r.ponds ? ` · <span class="w">${r.ponds} pond${r.ponds > 1 ? 's' : ''} could form (${r.pond_ha.toFixed(2)} ha, ${r.pond_m3} m³)</span>` : '') +
+    ` · <a id="fcShow">${fcShow ? 'Hide' : 'Show'}</a>`);
+  if ($('fcShow')) $('fcShow').onclick = () => { fcShow = !fcShow; loadFChk(); };
+  draw();
+}
+function fcImage() {                       // 4 px a cell: amber hatching = risky flat, blue = could pond
+  const k = 4, c = document.createElement('canvas'); c.width = FC.nu * k; c.height = FC.nv * k;
+  const cx = c.getContext('2d'), im = cx.createImageData(c.width, c.height), px = im.data;
+  const put = (f, R, G, B, full) => {
+    const i = Math.floor(f / FC.nu), j = f % FC.nu;
+    for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) {
+      const x = j * k + b, y = i * k + a;
+      if (!full && (x + y) % 4) continue;
+      const o = (y * c.width + x) * 4; px[o] = R; px[o + 1] = G; px[o + 2] = B; px[o + 3] = full ? 150 : 230;
+    }
+  };
+  for (const f of FC.risky) put(f, 240, 192, 80, false);
+  for (const f of FC.pond) put(f, 60, 150, 255, true);
+  cx.putImageData(im, 0, 0); return c;
+}
+function drawFChk() {
+  if (!fcShow || !FC || !sel() || FC.sid !== selId) return;
+  if (!FC.img) FC.img = fcImage();
+  const r = devicePixelRatio || 1, t = FC.bearing * Math.PI / 180, k = r * view.s * FC.spacing / 4;
+  ctx.setTransform(k * Math.sin(t), -k * Math.cos(t), k * Math.cos(t), k * Math.sin(t), r * sx(FC.origin[0]), r * sy(FC.origin[1]));
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(FC.img, -2, -2);
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+}
+RENDER_DESIGN.push(function renderFChkSoon() { clearTimeout(renderFChkSoon.t); renderFChkSoon.t = setTimeout(loadFChk, 120); });
+$('jTol').onchange = async () => {
+  const v = +$('jTol').value; if (!v) return;
+  const r = await pywebview.api.set_tolerance(v);
+  if (setSecs(r)) flash(`Build within ± ${v} cm`); else flash(r.msg);
 };
 RENDER_DESIGN.push(function renderRatioJob() {
   const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design), el = $('ratioJob');

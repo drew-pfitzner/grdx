@@ -89,7 +89,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   "1.4 (job 1.3)" with a reset. Opening WPN says "4 sections use 1.4, the job uses 1.3" once. Don't
   re-solve anything on its own: mark the differing sections out of date only when Drew presses "Use job
   ratio".
-- [ ] **F3. Field tolerance check.** A job setting "Build within ± cm" (default 2). For each designed
+- [x] **F3. Field tolerance check.** A job setting "Build within ± cm" (default 2). For each designed
   section, the check finds ground where the design's fall to its exit over 20 m is less than the
   tolerance (risky flats), and runs water on design + a fixed pattern of ± tolerance bumps (seeded, so
   it repeats) to report the ponds that could form. Show as a hatched layer and "Risky: 0.6 ha" in the
@@ -180,3 +180,9 @@ Unset, it is the ratio most sections use (WPN: 1.3). Finish shows "Job cut : fil
 "Use job ratio" = one `design.ratio` event each (ratio changed, design out of date, locked ones skipped). The ratio
 row says "job 1.3 ↺" when a section differs; opening a mixed job flashes it once. Nothing re-solved on WPN.
 Files: grdx/sections.py, app.py, ui/app.html, tests/test_sections.py.
+
+**F3 (2026-12-10).** `grdx/fieldcheck.py`: risky = fall × 20 m < tolerance; ponds = water on design + seeded ± tol
+bumps every 20 m (bilinear). `Api.field_check(sid)` on the saved design, cached per event: S3 0.11 s. Panel line
+under the volumes ("Field check ± 2 cm: risky 7.91 ha · 16 ponds could form") with Show = hatched layer. "Build
+within ± cm" in Finish is a `job.set` event (default 2). WPN at ± 2 cm: S3 7.9 ha risky, S12 2.2, S22 1.2, Pond fix 1 all.
+Files: grdx/fieldcheck.py, grdx/sections.py, app.py, ui/app.html, tests/test_fieldcheck.py.

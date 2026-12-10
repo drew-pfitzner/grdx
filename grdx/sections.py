@@ -197,18 +197,31 @@ class Sections:
         diff = [{"id": i, "name": n, "ratio": r} for i, n, r in rs if abs(r - job) > 1e-6]
         return {"ratio": float(job), "set": "ratio" in self.job(), "differ": diff}
 
+    def set_job(self, data: dict, label: str) -> None:
+        """Job settings as one event, also written to project.json so the file says it without the app."""
+        self._commit("job.set", JOB_ID, data, label)
+        try:
+            pj = self.dir / "project.json"
+            meta = json.loads(pj.read_text()) if pj.exists() else {}
+            pj.write_text(json.dumps({**meta, **data}, indent=2))
+        except Exception:
+            pass
+
     def set_job_ratio(self, ratio: float) -> None:
         r = round(float(ratio), 3)
         if not 0.5 <= r <= 3:
             raise ValueError("Cut : fill should be between 0.5 and 3")
-        self._commit("job.set", JOB_ID, {"ratio": r}, f"Job cut : fill {r:g}")
-        try:                                   # also in project.json, so the file says it without the app
-            pj = self.dir / "project.json"
-            meta = json.loads(pj.read_text()) if pj.exists() else {}
-            meta["ratio"] = r
-            pj.write_text(json.dumps(meta, indent=2))
-        except Exception:
-            pass
+        self.set_job({"ratio": r}, f"Job cut : fill {r:g}")
+
+    def tolerance_cm(self) -> float:
+        """F3: how close the machine builds to the design, ± cm (default 2)."""
+        return float(self.job().get("tol_cm", 2.0))
+
+    def set_tolerance(self, cm: float) -> None:
+        c = round(float(cm), 1)
+        if not 0.2 <= c <= 20:
+            raise ValueError("Build within ± 0.2 to 20 cm")
+        self.set_job({"tol_cm": c}, f"Build within ± {c:g} cm")
 
     def use_job_ratio(self) -> list[str]:
         """Each designed section on another ratio takes the job's and goes out of date (no re-solve here).
