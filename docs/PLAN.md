@@ -94,7 +94,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   tolerance (risky flats), and runs water on design + a fixed pattern of ± tolerance bumps (seeded, so
   it repeats) to report the ponds that could form. Show as a hatched layer and "Risky: 0.6 ha" in the
   status. Not a limit on the solve, just a warning. Speed: < 1 s on S3.
-- [ ] **F4. Small fixes in the maths.** (a) Balance tolerance `max(10, 0.5 %)` → `max(2 m³, 0.5 %)`
+- [x] **F4. Small fixes in the maths.** (a) Balance tolerance `max(10, 0.5 %)` → `max(2 m³, 0.5 %)`
   and test S31 lands near 1.3. (b) `grid_sampler` past the last cell centre: carry the grade on
   (linear from the two nearest inside cells) instead of holding it flat; plane methods use
   `design.heights` exactly. Re-export WPN: the change is only along outlines, ≤ 1 cm.
@@ -146,6 +146,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   with the blend test in step F5.
 - **Drew check:** is the "Show grid" button (section heights before a design) still wanted?
 - **Drew test (U7):** try a whole job from scratch on WPN and list anything that still makes you hunt.
+- **Drew decide (F4b):** carry the design's grade past the last cell centre to the outline? It is more true to the design, but moves outline heights up to 17 cm and blend volumes a lot (S3 blend cut 1,613 → 850 m³), so every section with a blend would need a re-solve. The flat strip it replaces makes no ponds.
 - **Drew check:** were the 1.4 ratios on S12–S15 meant? (F2 asks once, but worth knowing first.)
 
 ## Handover notes
@@ -163,3 +164,7 @@ Gotcha: states from `_replay()` are shared; never change them in place. Files: g
 Tested: headless Chrome, same results old vs new (picks, method panels, tools + Esc, feature/drain/profile finishers, events); job surface, S12 design and water byte-identical to S1. Tests 94 pass.
 Harness (scratchpad, not in repo): `bridge.py` serves ui/app.html on a WPN copy, `run.mjs` drives headless Chrome over CDP with Node's WebSocket.
 Files: ui/app.html, app.py, grdx/surface.py, grdx/design.py, grdx/channel.py, docs/PLAN.md.
+
+**F4 small maths fixes (2026-12-10). Half done.** (a) Done: the blend balance stops within max(2 m³, 0.5 %) (was 10 m³). On a WPN copy, re-solving S31 gives 1.317 (saved 1.794, target 1.3) and S19 1.306 (saved 1.263); no other saved design is off by more than the new tolerance. Nothing saved was re-solved.
+(b) Not done: carrying the grade past the last cell centre. Edge grades on WPN reach ~4.7 % between cells (not the 2–4 mm the audit guessed), so outline heights moved up to 17 cm and every blend band changed (S3 blend cut 1,613 → 850 m³), which would leave every saved design off balance until re-solved. The flat half-cell strip makes no ponds on the export (audit check), so it stays. Drew to decide (see Open).
+Files: app.py, docs/PLAN.md.

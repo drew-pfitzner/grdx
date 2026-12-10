@@ -192,7 +192,7 @@ class Api:
         band area leaning on it. So each cell counts (1 + its share) in the solver's balance (linear, one
         solve). Then the real band is worked out; what the shares missed (a band widened by the lean cap,
         overlaps) goes back in as an import, with shares from the real band, and it solves again: stop
-        within max(10 m³, 0.5 %), at most 3 solves. A Variable or Drain design on a fine grid gets the band's
+        within max(2 m³, 0.5 %), at most 3 solves. A Variable or Drain design on a fine grid gets the band's
         widths from a quick 20 m pass first. st["blend_bal"] False = the old way."""
         b = blend.settings(st)
         st = {k: v for k, v in st.items() if k not in ("_blend_m3", "_blend_w")}
@@ -214,7 +214,7 @@ class Api:
         fields, polys = [L["field"] for L in others if L["field"]], [L["coords"] for L in others]
 
         lp = st.get("method") in ("lp", "drain")
-        tol = lambda sc, c: max(10.0, 0.005 * (sc["cut_m3"] + c))
+        tol = lambda sc, c: max(2.0, 0.005 * (sc["cut_m3"] + c))    # 2 m³ floor: a 0.3 ha section balances too
 
         def measure(rec, g, d):
             """The real band of this design: (how far out of balance, band cut, band fill, its field)."""
