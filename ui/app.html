@@ -140,6 +140,15 @@
   #design:not(.m-plane) .pl { display:none !important; }
   #design.m-bestfit #bearBox, #design.m-drain #bearBox, #design.m-none #bearBox { display:none; }
   #bearBox { display:flex; flex-direction:column; gap:6px; }
+  .bearRow { display:flex; align-items:center; gap:8px; }
+  .bearRow label { color:var(--dim); font-size:12px; width:64px; }
+  #bDial { cursor:grab; touch-action:none; flex:none; } #bDial.drag { cursor:grabbing; }
+  #bDial .dRing { fill:rgba(255,255,255,.04); stroke:rgba(255,255,255,.25); stroke-width:1; }
+  #bDial text { fill:var(--dim); font-size:7px; text-anchor:middle; dominant-baseline:middle; pointer-events:none; }
+  #bDial .dN { fill:#fff; font-weight:600; }
+  #bDial .dArm { stroke:#5cc8ff; stroke-width:2.5; } #bDial .dKnob { fill:#5cc8ff; stroke:#111; stroke-width:1.5; }
+  #lBear { font-variant-numeric:tabular-nums; min-width:34px; }
+  #design.locked #bDial { pointer-events:none; opacity:.55; }
   #design.m-none #ratioRow, #design.m-none #edgeF, #design.m-none #cfRow, #design.m-none #dSum { display:none !important; }
   #design.m-drain #lMainMin, #design.m-drain #lCrossMin { visibility:hidden; }
   #design.locked #preRow, #design.locked #preName, #design.locked #preHint, #design.locked #mWhat, #design.locked #edgeF,
@@ -370,7 +379,11 @@
       <div class="hint" id="preHint"></div>
       <div class="ctl pl"><label title="Slope along the field, the way the bearing points (+ = falls that way).">Main %</label><input type="range" id="rMain" min="-0.3" max="0.6" step="0.005"><input type="number" id="nMain" step="0.005"></div>
       <div class="ctl pl"><label title="Slope across the field, at right angles to the bearing.">Cross %</label><input type="range" id="rCross" min="-0.3" max="0.3" step="0.005"><input type="number" id="nCross" step="0.005"></div>
-      <div id="bearBox"><div class="ctl"><label title="Which way "main" runs, degrees from north. Auto follows the way the ground already falls.">Bearing °</label><button id="bAuto" title="Follow the natural fall">Auto</button><input type="number" id="nBear" step="1" min="0" max="360"></div>
+      <div id="bearBox"><div class="bearRow"><label title="Which way the main slope runs (downhill). Drag the handle round. Auto follows the way the ground already falls.">Bearing</label>
+        <svg id="bDial" viewBox="-30 -30 60 60" width="60" height="60"><title>Drag the handle to point the downhill arrow (Shift snaps to 15°)</title>
+          <circle r="26" class="dRing"/><text y="-17" class="dN">N</text><text x="19" y="3" class="dT">E</text><text y="23" class="dT">S</text><text x="-19" y="3" class="dT">W</text>
+          <g id="bDialArm"><line y1="0" y2="-20" class="dArm"/><circle cy="-20" r="5" class="dKnob"/></g></svg>
+        <span id="lBear"></span><button id="bAuto" title="Follow the natural fall">Auto</button><input type="hidden" id="nBear"></div>
       </div>
       <div id="drainBox">
         <div class="ctl"><label title="The flattest any water path to the exit may be. 0.02 % = 2 cm per 100 m.">Min fall %</label><input type="range" id="rDrain" min="0.01" max="0.3" step="0.01"><input type="number" id="lDrain" step="0.01" min="0" value="0.02"></div>
@@ -721,7 +734,7 @@ function drawSections() {
         dot(sx(x), sy(y), hoverV === i ? 7 : 5.5, '#f0c050');
       });
       // downhill arrow from the centre
-      const t = s.bearing * Math.PI / 180, L = 40;
+      const b = $('nBear').value, t = (b === '' ? s.bearing : +b) * Math.PI / 180, L = 40;
       arrow(sx(cx), sy(cy) + 14, sx(cx) + L * Math.sin(t), sy(cy) + 14 - L * Math.cos(t));
     }
   }
@@ -952,7 +965,7 @@ $('dSpacing').onchange = () => { if (showGrid) loadGrid(); if (W) loadWater(); }
 addEventListener('resize', size);
 
 // ---------- Plane designs (step 4). Dragging previews; letting go saves one event. ----------
-let DZ = null, showCF = true, STATS_HTML = '', busy = false, queued = null;
+let DZ = null, showCF = true, STATS_HTML = '', busy = false, queued = null, bearDrag = false;
 const cfOn = () => DZ && showCF && DZ.sid === selId && sel();
 function cfColour(d, lim) {        // blue = fill, near-white = on grade, red = cut
   const t = Math.max(-1, Math.min(1, d / (lim || (DZ ? DZ.lim : 0.2)))), k = Math.sqrt(Math.abs(t));
@@ -1060,11 +1073,11 @@ function renderDesign() {
   const put = (r, n, v) => { if (document.activeElement !== $(n)) $(n).value = v; $(r) && ($(r).value = v); };
   if (d) {
     put('rMain', 'nMain', +d.main_pct.toFixed(3)); put('rCross', 'nCross', +d.cross_pct.toFixed(3));
-    put(null, 'nBear', +d.bearing.toFixed(1)); put('rRatio', 'nRatio', d.ratio);
+    if (!bearDrag) setBear(d.bearing); put('rRatio', 'nRatio', d.ratio);
     $('bAuto').classList.toggle('on', !!d.auto_bearing);
   } else {
     put('rMain', 'nMain', 0.1); put('rCross', 'nCross', 0); put('rRatio', 'nRatio', 1.4);
-    $('nBear').value = s ? Math.round(s.bearing) : ''; $('bAuto').classList.add('on');
+    if (!bearDrag) setBear(s ? s.bearing : ''); $('bAuto').classList.add('on');
   }
   for (const id of ['rMain', 'nMain', 'rCross', 'nCross']) $(id).disabled = best || lp;
   const w = WHY && WHY.sid === selId ? WHY.settings : null;
@@ -1279,7 +1292,22 @@ pair('rMain', 'nMain'); pair('rCross', 'nCross');
 $('rRatio').oninput = () => { $('nRatio').value = $('rRatio').value; loadDesign(settingsFromUI()); };
 $('rRatio').onchange = () => loadDesign(settingsFromUI(), true);
 $('nRatio').onchange = () => { $('rRatio').value = $('nRatio').value; loadDesign(settingsFromUI(), true); };
-$('nBear').onchange = () => { $('bAuto').classList.remove('on'); loadDesign(settingsFromUI(), true); };
+// Bearing dial: drag the handle round; the map arrow follows. Dragging previews, letting go saves.
+function setBear(b) {
+  $('nBear').value = b === '' ? '' : Math.round(((+b % 360) + 360) % 360);
+  $('lBear').textContent = b === '' ? '' : $('nBear').value + '°';
+  $('bDialArm').setAttribute('transform', `rotate(${b === '' ? 0 : +$('nBear').value})`);
+}
+function dialAt(e) {
+  const r = $('bDial').getBoundingClientRect(), dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
+  let b = Math.atan2(dx, -dy) * 180 / Math.PI; if (e.shiftKey) b = Math.round(b / 15) * 15;
+  setBear(b); $('bAuto').classList.remove('on'); draw(); loadDesign(settingsFromUI());
+}
+$('bDial').addEventListener('pointerdown', e => { if (!sel()) return; bearDrag = true; $('bDial').classList.add('drag');
+  $('bDial').setPointerCapture(e.pointerId); dialAt(e); });
+$('bDial').addEventListener('pointermove', e => { if (bearDrag) dialAt(e); });
+$('bDial').addEventListener('pointerup', () => { if (!bearDrag) return; bearDrag = false; $('bDial').classList.remove('drag');
+  loadDesign(settingsFromUI(), true); });
 $('bAuto').onclick = () => { $('bAuto').classList.add('on'); loadDesign(settingsFromUI(), true); };
 $('mBest').onclick = () => loadDesign(settingsFromUI('bestfit'), true);
 $('mPlane').onclick = () => loadDesign(settingsFromUI('plane'), true);
