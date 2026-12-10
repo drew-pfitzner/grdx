@@ -83,6 +83,10 @@ with one line under them saying what the method does. A picked feature gets its 
 **Rules for every step.** Nothing changes what a design *does*, only where its controls live. Each
 setting still saves through the event log as now. Test on a WPN copy in headless Chrome: same designs,
 same events as before. Keep `ui/app.html` ids where they still fit, so the step stays small.
+**End every step with the prompt for the next one.** After the summary for Drew, give a ready-to-paste
+prompt in a code block for him to use after `/clear`, e.g. "Do step U2 of docs/PLAN.md (side bar
+cleanup). Read the last handover note first." Name the step and anything it must know that isn't
+in the handover note. After U7, the prompt is for whatever Drew adds next, or says the plan is done.
 
 - [ ] **U1. Map toolbar for making things.** Move Draw section, Import ▾ (EziGrade sections, survey), Draw
   drain, Feature ▾ (the four types, each with a one-line help) and Measure into one toolbar on the map. Take them out of the side bar. Escape still
