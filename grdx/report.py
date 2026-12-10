@@ -131,15 +131,21 @@ def blend_row(s: dict, st: dict) -> dict:
             "settings": " · ".join(bits), "stale": False, "_need": r * st["fill_m3"], "_borrow": 0, "_imp": 0}
 
 
-def build(sections: list[dict], drains: list[dict], project: str = "", blends: dict | None = None) -> dict:
-    """The whole report as plain data: rows + totals. blends: {section id: blend stats} (step 10)."""
+def build(sections: list[dict], drains: list[dict], project: str = "", blends: dict | None = None,
+          skip=()) -> dict:
+    """The whole report as plain data: rows + totals. blends: {section id: blend stats} (step 10).
+    skip: section / drain ids left out of the totals (a blend goes with its section); their rows get "out"."""
     rows = []
     for s in sections:
         rows.append(section_row(s, (blends or {}).get(s["id"])))
         if (blends or {}).get(s["id"]) and not rows[-1].get("none"):
             rows.append(blend_row(s, blends[s["id"]]))
     rows += [drain_row(d) for d in drains]
-    done = [r for r in rows if not r.get("none")]
+    skip = set(skip or ())
+    for r in rows:
+        if (r.get("id") or r.get("of")) in skip:
+            r["out"] = True
+    done = [r for r in rows if not r.get("none") and not r.get("out")]
     cut = sum(r["cut_m3"] for r in done)
     fill = sum(r["fill_m3"] for r in done)
     need = sum(r["_need"] for r in done)
@@ -153,7 +159,8 @@ def build(sections: list[dict], drains: list[dict], project: str = "", blends: d
            "borrow_m3": sum(r["_borrow"] for r in done), "import_m3": round(sum(r["_imp"] for r in done)),
            "sections": sum(r["kind"] == "section" for r in done), "blends": sum(r["kind"] == "blend" for r in done), "drains": sum(r["kind"] == "drain" for r in done),
            "no_design": [r["name"] for r in rows if r.get("none")],
-           "stale": [r["name"] for r in rows if r.get("stale")]}
+           "stale": [r["name"] for r in rows if r.get("stale")],
+           "left_out": [r["name"] for r in rows if r.get("out") and r["kind"] != "blend"]}
     clean = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
     return {"project": project, "made": time.strftime("%Y-%m-%d %H:%M"), "rows": clean, "totals": tot}
 
@@ -363,8 +370,8 @@ def table_pages(rep: dict) -> list[Page]:
                    "Volumes are bank m³. Balance = total cut against each line's ratio × its fill; " \
                    "drains with spoil on banks keep their dirt to themselves."
             pg.text(M, y, note, 7.5, False, GREY)
-            for k, lab in (("no_design", "No design yet: "), ("stale", "Out of date: ")):
-                if t[k]:
+            for k, lab in (("no_design", "No design yet: "), ("stale", "Out of date: "), ("left_out", "Not counted: ")):
+                if t.get(k):
                     y -= 11
                     pg.text(M, y, lab + ", ".join(t[k]), 7.5, True, CUT)
             y -= 18

@@ -847,13 +847,14 @@ class Api:
             return _err(e)
 
     # ---------- Job report (step 7b) ----------
-    def report(self):
-        """The job table + totals, from the saved records (fast, for the live panel)."""
+    def report(self, skip=None):
+        """The job table + totals, from the saved records (fast, for the live panel).
+        skip: section / drain ids not counted in the totals (ticked off in the table)."""
         try:
             if not self.secs:
                 raise RuntimeError("Open a project first")
             bl = {k: v["stats"] for k, v in self._bands().items() if v}
-            return {"ok": True, **report.build(self.sections()["sections"], list(self.secs.drains().values()), self.dir.name, bl)}
+            return {"ok": True, **report.build(self.sections()["sections"], list(self.secs.drains().values()), self.dir.name, bl, skip or ())}
         except Exception as e:
             return _err(e)
 
@@ -891,12 +892,13 @@ class Api:
         flow = [(fe[a], fn[a], fe[b], fn[b], acc) for a, b, acc in w.lines(max(2e4, 0.002 * g.mask.size * sp * sp))]
         return report.map_layers(g, d, worked, flow)
 
-    def report_save(self, kind="pdf", open_it=True):
+    def report_save(self, kind="pdf", open_it=True, skip=None):
         """Write <project>/reports/<project> job <date>.pdf or .csv (same table)."""
         try:
-            rep = self.report()
+            rep = self.report(skip)
             if not rep["ok"]:
                 return rep
+            rep["rows"] = [r for r in rep["rows"] if not r.get("out")]   # the file lists only what's counted
             stamp = rep["made"].replace(":", "")
             path = self.dir / "reports" / f"{self.dir.name} job {stamp}.{kind}"
             if kind == "csv":

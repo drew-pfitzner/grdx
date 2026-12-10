@@ -87,6 +87,8 @@
   #repT td { text-align:right; padding:3px 2px; border-top:1px solid var(--line); }
   #repT th:first-child, #repT td:first-child { text-align:left; width:34%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #repT tr.tot td { font-weight:600; border-top:1px solid var(--dim); } #repT tr.dr td:first-child { color:#d9a066; }
+  #repT input[type=checkbox], #repT .bx { width:12px; height:12px; margin:0 5px 0 0; vertical-align:-2px; display:inline-block; }
+  #repT tr.out td { opacity:.4; } #repT tr.out td:first-child { text-decoration:line-through; }
   #repT .c { color:#ff8a7a; } #repT .f { color:#7fb0ff; } #repT tr.st td:first-child::after { content:' ⚠'; color:#ffa94d; }
   #pondT { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:12px; }
   #pondT th { color:var(--dim); font-weight:500; text-align:right; padding:2px 4px; }
@@ -183,13 +185,6 @@
 
   /* Drains (step 6c) */
   /* step 7: section workflow */
-  #padTot { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; font-size:12px;
-            border:1px solid var(--line); border-radius:8px; padding:6px 9px; }
-  #padTot span { color:var(--dim); } #padTot .t { grid-column:1 / 3; color:var(--text); font-weight:600; }
-  #padTot .t a { float:right; font-weight:400; font-size:11px; color:var(--dim); cursor:pointer; }
-  #padTot .t a:hover { color:var(--text); }
-  #padTot .tp { grid-column:1 / 3; display:flex; flex-wrap:wrap; gap:4px; margin:3px 0 5px; }
-  #padTot .tp button { font-size:11px; padding:2px 7px; opacity:.5; } #padTot .tp button.on { opacity:1; }
   .sec .lk { float:right; font-size:11px; color:#f0c050; } .sec .js { color:#f0c050 !important; }
   #design.locked .seg, #design.locked .ctl, #design.locked #lpBox, #design.locked #drainBox, #design.locked #resetRow,
   #design.locked #bStat, #design.locked #whyBox { display:none !important; }
@@ -346,7 +341,6 @@
     <li>Draw a section with <b>+ Section</b>, or bring them in with <b>Import ▾</b>.</li>
     <li>Click it on the map, or in this list, to pick it.</li>
     <li>Pick a method: Best fit, Slopes, Variable or Drain.</li></ol></div>
-  <div class="jobv" id="padTot" style="display:none"></div>
   <div id="detail">
     <div class="row2" id="dTop"><input type="text" id="dName" title="Section name (Enter to save)" style="flex:1;min-width:0">
       <button id="bMenu" title="Lock, reset to natural, delete">⋯</button></div>
@@ -2142,54 +2136,15 @@ renderList = function () {
   _renderList7();
   renderLock();
 };
-// which sections count in the paddock m³ (default all); kept per job on this computer
-let TOT_OFF = new Set(), TOT_PICK = false, TOT_JOB = null;
+// lines ticked off in the report table: not counted in the totals or the PDF/CSV. Kept per job on this computer.
+let TOT_OFF = new Set(), TOT_JOB = null;
 function totOff() {
   const j = typeof JOB === 'string' ? JOB : ''; if (TOT_JOB !== j) { TOT_JOB = j;
     try { TOT_OFF = new Set(JSON.parse(localStorage.getItem('totOff:' + TOT_JOB) || '[]')); } catch { TOT_OFF = new Set(); } }
   return TOT_OFF;
 }
 function totSave() { localStorage.setItem('totOff:' + TOT_JOB, JSON.stringify([...TOT_OFF])); }
-function totPicked(t) {                    // the same sums as workflow.totals, over the picked rows only
-  const off = totOff(), rows = t.sections.filter(r => !off.has(r.id));
-  if (rows.length === t.sections.length) return t;
-  let ha = 0, cut = 0, fill = 0, need = 0, borrow = 0, imp = 0;
-  for (const r of rows) {
-    const c = r.cut_m3 + (r.blend_cut_m3 || 0), f = r.fill_m3 + (r.blend_fill_m3 || 0);
-    ha += r.ha; cut += c; fill += f; need += (r.ratio || 1.4) * f; borrow += r.borrow_m3 || 0; imp += r.import_m3 || 0;
-  }
-  let short = need - cut; if (Math.abs(short) < Math.max(10, 0.005 * cut)) short = 0;
-  return {sections: rows, ha: Math.round(ha * 100) / 100, cut_m3: cut, fill_m3: fill, ratio: fill ? cut / fill : null,
-    m3_ha: ha ? cut / ha : 0, bring_in_m3: Math.max(short, 0), take_away_m3: Math.max(-short, 0), borrow_m3: borrow,
-    import_m3: imp, no_design: t.no_design, locked: rows.filter(r => r.locked).length};
-}
-function renderTotals() {
-  const el = $('padTot'), T = TOT;
-  if (!T || !T.sections.length) { el.style.display = 'none'; return; }
-  const t = totPicked(T), all = t === T, off = totOff();
-  const kv = (k, v) => `<span>${k}</span><div>${v}</div>`;
-  const bal = t.bring_in_m3 > 0 ? `<span style="color:#7fb0ff">bring in ${fx(t.bring_in_m3)} m³</span>`
-    : t.take_away_m3 > 0 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : 'in balance';
-  const n = t.sections.length;
-  el.innerHTML = `<div class="t">Paddock · ${all ? `${n} section${n > 1 ? 's' : ''} designed` : `${n} of ${T.sections.length} sections`}` +
-      (t.locked ? ` · ${t.locked} locked` : '') +
-      `<a id="totPick" title="Pick which sections count in these totals">${TOT_PICK ? 'Done' : all ? 'Pick' : 'Pick ·'}</a></div>` +
-    (TOT_PICK ? `<div class="tp">${T.sections.map(r => `<button data-id="${esc(r.id)}" class="${off.has(r.id) ? '' : 'on'}">${esc(r.name)}</button>`).join('')}` +
-      `<button data-all="1" title="Count every section">All</button></div>` : '') +
-    kv('Area', `${t.ha} ha`) + kv('Cut / fill', `<b style="color:#ff8a7a">${fx(t.cut_m3)}</b> / <b style="color:#7fb0ff">${fx(t.fill_m3)}</b> m³`) +
-    kv('Ratio', t.ratio ? t.ratio.toFixed(2) : '–') + kv('Per ha', `${fx(t.m3_ha)} m³`) + kv('Balance', bal) +
-    (t.borrow_m3 ? kv('Borrow', `${fx(t.borrow_m3)} m³`) : '') +
-    (t.import_m3 ? kv('Import set', `${t.import_m3 > 0 ? '+' : ''}${fx(t.import_m3)} m³`) : '') +
-    (all && t.no_design.length ? kv('No design', esc(t.no_design.join(', '))) : '');
-  el.style.display = 'grid';
-  $('totPick').onclick = () => { TOT_PICK = !TOT_PICK; renderTotals(); };
-  el.querySelectorAll('.tp button').forEach(b => b.onclick = () => {
-    if (b.dataset.all) TOT_OFF.clear();
-    else if (TOT_OFF.has(b.dataset.id)) TOT_OFF.delete(b.dataset.id);
-    else if (T.sections.length - TOT_OFF.size > 1) TOT_OFF.add(b.dataset.id);   // keep at least one
-    totSave(); renderTotals();
-  });
-}
+function renderTotals() {}                 // the paddock totals live in the report table now
 function renderLock() {
   const s = sel(); if (!s) return;
   const locked = !!s.locked;
@@ -2341,23 +2296,29 @@ function renderReady() {
     a.onclick = () => a.dataset.k === 's' ? select(a.dataset.id) : selectDrain(a.dataset.id);
 }
 function loadReport() { renderReady(); clearTimeout(repT); repT = setTimeout(async () => {
-  const r = await pywebview.api.report();
+  const off = totOff(), r = await pywebview.api.report([...off]);
   const el = $('repT'), hint = $('repHint');
   if (!r.ok || !r.rows.length) { el.innerHTML = ''; hint.textContent = r.ok ? 'Nothing to report yet.' : ''; $('report').style.display = r.ok && (SECS.length || DRS.length) ? 'flex' : 'none'; return; }
   $('report').style.display = 'flex';
-  const n = v => v == null ? '–' : fx(v), t = r.totals;
+  const n = v => v == null ? '–' : fx(v), t = r.totals, all = !t.left_out.length;
+  const box = x => x.kind === 'blend' ? '<span class="bx"></span>' :
+    `<input type="checkbox" data-id="${esc(x.id)}" ${x.out ? '' : 'checked'} title="Count this line in the totals and the PDF/CSV">`;
   el.innerHTML = '<tr><th>Name</th><th>ha</th><th>Cut m³</th><th>Fill m³</th><th>Ratio</th></tr>' +
-    r.rows.map(x => `<tr class="${x.kind !== 'section' ? 'dr' : ''} ${x.stale ? 'st' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +
-      `<td>${esc(x.name)}</td><td>${x.ha == null ? '–' : x.ha.toFixed(2)}</td><td class="c">${n(x.cut_m3)}</td><td class="f">${n(x.fill_m3)}</td>` +
+    r.rows.map(x => `<tr class="${x.kind !== 'section' ? 'dr' : ''} ${x.stale ? 'st' : ''} ${x.out ? 'out' : ''}" title="${esc((x.settings || '') + (x.in_out ? ' · ' + x.in_out : ''))}">` +
+      `<td>${box(x)}${esc(x.name)}</td><td>${x.ha == null ? '–' : x.ha.toFixed(2)}</td><td class="c">${n(x.cut_m3)}</td><td class="f">${n(x.fill_m3)}</td>` +
       `<td>${x.ratio == null ? '–' : x.ratio.toFixed(2)}</td></tr>`).join('') +
-    `<tr class="tot"><td>Whole job</td><td>${t.ha.toFixed(2)}</td><td class="c">${fx(t.cut_m3)}</td><td class="f">${fx(t.fill_m3)}</td><td>${t.ratio ? t.ratio.toFixed(2) : '–'}</td></tr>`;
+    `<tr class="tot"><td>${all ? 'Whole job' : 'Ticked'}</td><td>${t.ha.toFixed(2)}</td><td class="c">${fx(t.cut_m3)}</td><td class="f">${fx(t.fill_m3)}</td><td>${t.ratio ? t.ratio.toFixed(2) : '–'}</td></tr>`;
   hint.innerHTML = (t.bring_in_m3 ? `<span style="color:#7fb0ff">Bring in ${fx(t.bring_in_m3)} m³</span>` :
-    t.take_away_m3 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : 'Whole job in balance') +
-    ' (drains included).' + (t.stale.length ? ` ⚠ out of date: ${esc(t.stale.join(', '))}.` : '') + ' Hover a line for its settings.';
+    t.take_away_m3 ? `<span style="color:#ff8a7a">${fx(t.take_away_m3)} m³ to take away</span>` : all ? 'Whole job in balance' : 'In balance') +
+    (all ? ' (drains included).' : ` (not counted: ${esc(t.left_out.join(', '))}).`) +
+    (t.stale.length ? ` ⚠ out of date: ${esc(t.stale.join(', '))}.` : '') + ' Untick a line to leave it out of the totals and the PDF/CSV.';
+  for (const c of el.querySelectorAll('input[data-id]')) c.onchange = () => {
+    if (c.checked) off.delete(c.dataset.id); else off.add(c.dataset.id);
+    totSave(); loadReport(); };
 }, 150); }
 for (const [id, kind] of [['repPdf', 'pdf'], ['repCsv', 'csv']])
   $(id).onclick = async () => { flash(kind === 'pdf' ? 'Making the PDF…' : 'Saving CSV…');
-    const r = await pywebview.api.report_save(kind); flash(r.ok ? `Saved ${r.path.split('/').slice(-2).join('/')}` : r.msg); };
+    const r = await pywebview.api.report_save(kind, true, [...totOff()]); flash(r.ok ? `Saved ${r.path.split('/').slice(-2).join('/')}` : r.msg); };
 // ---------- Step 8: export ----------
 for (const [id, kinds] of [['expEzi', ['ezigrade']], ['expAll', ['ezigrade', 'csv', 'landxml', 'kml', 'geojson']]])
   $(id).onclick = async () => { flash('Exporting…');
