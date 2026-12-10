@@ -30,6 +30,9 @@
   #toolc { display:none; align-items:center; gap:12px; background:#f0c050; color:#111; border:0; padding:7px 8px 7px 14px; font-weight:600;
            box-shadow:0 6px 18px rgba(0,0,0,.35); }
   #toolc button { background:#111; color:#f0c050; border:0; }
+  #reChip { display:none; align-items:center; gap:10px; background:#2a2f35; border:1px solid #f0c050; color:#f0c050; padding:5px 6px 5px 12px;
+            font-weight:600; box-shadow:0 6px 18px rgba(0,0,0,.35); }
+  #reChip button { background:#f0c050; color:#111; border:0; font-weight:600; }
   #top b { font-size:15px; letter-spacing:.2px; }
   select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; }
   #stats { bottom:150px; left:12px; display:flex; gap:18px; }
@@ -361,6 +364,7 @@
   <div class="hint" id="v3Info">Drag to turn · right-drag or shift-drag to move · scroll to zoom · double-click to reset</div>
 </div>
 <div id="tops"><div class="card" id="toolc"><span id="toolT"></span><button id="toolStop">Stop (Esc)</button></div>
+<div class="card" id="reChip"><span id="reChipT"></span><button id="reChipB">↻ Re-solve</button></div>
 <div class="card" id="meas"></div><div class="card" id="mode"></div></div>
 
 <div class="card" id="panel">
@@ -968,6 +972,9 @@ addEventListener('mouseup', e => {
   drag = null; cv.classList.remove('drag');
   if (!click || e.target !== cv || !D) return;
   const p = mapXY(e);
+  if (drawPts && drawFor === 'profile' && !drawPts.length && !e.altKey) {
+    const f = flowFrom(e); if (f) { endDraw(); LP = {path: f, flow: true}; loadLP(); return; }
+  }
   if (drawPts) { drawPts.push(p); draw(); return; }
   if (placeExit && sel()) { addExit(p); return; }
   if (pfPick) { pfClick(p); return; }
@@ -2966,8 +2973,24 @@ $('bProf').onclick = () => {
   if (!D) return;
   setBrush(false); if (typeof selectDrain === 'function' && drSel) selectDrain(null);
   drawPts = []; drawFor = 'profile'; $('bProf').classList.add('on'); cv.style.cursor = 'crosshair';
-  toolCard('Profile: click points along the line. Enter or double-click finishes'); draw();
+  toolCard('Profile: click points along the line, or click a flow line to follow it downhill. Enter or double-click finishes'); draw();
 };
+// Click a flow line (first click of the Profile tool): follow it downhill from there to where it ends.
+function flowFrom(e) {
+  if (!W || !wFlow || !W.seg.length) return null;
+  const [mx, my] = [e.clientX, e.clientY]; let best = -1, bd = 8;      // within 8 px of a drawn segment
+  W.seg.forEach(([[x1, y1], [x2, y2]], k) => {
+    const ax = sx(x1), ay = sy(y1), bx = sx(x2), by = sy(y2), L = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = L ? Math.max(0, Math.min(1, ((mx - ax) * (bx - ax) + (my - ay) * (by - ay)) / L)) : 0;
+    const d = Math.hypot(mx - ax - t * (bx - ax), my - ay - t * (by - ay));
+    if (d < bd) { bd = d; best = k; }
+  });
+  if (best < 0) return null;
+  if (!W.down) { W.down = new Map(); W.from.forEach((c, k) => W.down.set(c, W.to[k])); }
+  const cells = [W.from[best]], seen = new Set(cells);
+  for (let c = W.down.get(cells[0]); c !== undefined && !seen.has(c); c = W.down.get(c)) { cells.push(c); seen.add(c); }
+  return cells.length > 1 ? cells.map(cellXY) : null;
+}
 FINISH.profile = async function () {
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
   if (pts.length < 2) { flash('A profile needs at least 2 points'); return; }
@@ -2978,14 +3001,14 @@ async function loadLP() {
   if (!LP) return;
   const r = await pywebview.api.profile(toMGA(LP.path));
   if (!r.ok) { flash(r.msg); LP = null; showLP(); return; }
-  LP = {path: LP.path, r}; showLP();
+  LP = {path: LP.path, flow: LP.flow, r}; showLP();
 }
 function showLP() {
   const on = !!(LP && LP.r);
   $('lp').style.display = on ? 'flex' : 'none'; document.body.classList.toggle('lpon', on);
   if (on) {
     const p = LP.r, f = v => v.toFixed(3);
-    $('lpInfo').innerHTML = `${p.length.toLocaleString()} m · natural falls ${p.fall_nat_pct.toFixed(3)} %` +
+    $('lpInfo').innerHTML = (LP.flow ? 'Flow line · ' : '') + `${p.length.toLocaleString()} m · natural falls ${p.fall_nat_pct.toFixed(3)} %` +
       (p.changed ? ` · design falls ${p.fall_des_pct.toFixed(3)} % · max cut <b style="color:#ff8a7a">${f(p.max_cut)}</b> · max fill <b style="color:#7fb0ff">${f(p.max_fill)}</b> m`
                  : ' · no design on this line yet');
     requestAnimationFrame(drawLP);
@@ -3007,7 +3030,7 @@ function drawLP() {
   g.textAlign = 'center';
   for (let c = 0; c <= L; c += cs) g.fillText(c, X(c), h - 4);
   g.strokeStyle = '#3a444c'; g.setLineDash([2, 3]);                 // where you clicked
-  for (const k of P.knots.slice(1, -1)) { g.beginPath(); g.moveTo(X(k), pad.t); g.lineTo(X(k), h - pad.b); g.stroke(); }
+  if (!LP.flow) for (const k of P.knots.slice(1, -1)) { g.beginPath(); g.moveTo(X(k), pad.t); g.lineTo(X(k), h - pad.b); g.stroke(); }
   g.setLineDash([]);
   if (P.changed) for (let i = 1; i < n; i++) {                      // cut red, fill blue, between the lines
     const a = P.des[i - 1] - P.nat[i - 1], b = P.des[i] - P.nat[i];
@@ -3043,7 +3066,7 @@ function drawLine9() {
   ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
   ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.stroke();
   ctx.lineWidth = 2; ctx.strokeStyle = '#f0c050'; ctx.setLineDash(drawFor === 'profile' ? [6, 4] : []); ctx.stroke(); ctx.setLineDash([]);
-  pts.forEach(([x, y], i) => dot(sx(x), sy(y), i ? 3.5 : 5, '#f0c050'));
+  pts.forEach(([x, y], i) => (!LP || !LP.flow || drawFor === 'profile' || !i || i === pts.length - 1) && dot(sx(x), sy(y), i ? 3.5 : 5, '#f0c050'));
   if (LP && LP.r && lpHover !== null && drawFor !== 'profile') {
     const e = LP.r.e[lpHover] - D.origin[0], n = LP.r.n[lpHover] - D.origin[1];
     ctx.beginPath(); ctx.arc(sx(e), sy(n), 7, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
@@ -3242,9 +3265,10 @@ function sayStatus(text, cls = '', btn = null) {
   b.style.display = btn ? '' : 'none';
   if (btn) { b.textContent = btn[0]; b.onclick = btn[1]; }
 }
+$('reChipB').onclick = () => { $('reChipB').disabled = true; $('reChipB').textContent = 'Solving…'; resolve(); };
 const msText = ms => ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
 function renderStatus() {
-  const s = sel(); if (!s) { sayStatus(''); $('dSum').innerHTML = ''; return; }
+  const s = sel(); if (!s) { sayStatus(''); $('dSum').innerHTML = ''; $('reChip').style.display = 'none'; return; }
   const mine = DZ && DZ.sid === selId ? DZ : null, d = mine ? mine.design : s.design;
   const w = WHY && WHY.sid === selId ? WHY : null;
   const stale = s.design && s.design.stale && !(mine && mine.saved);
@@ -3261,6 +3285,9 @@ function renderStatus() {
   else if (mine && !mine.saved) sayStatus(`Preview${isLP(d.method) ? ` (${d.spacing} m grid)` : ''} · ${msText(mine.ms)} · let go to save`);
   else if (s.hinge_stale) sayStatus('Out of date: a section it joins to changed.', 'stale', ['Re-solve', resolve]);
   else sayStatus(`✓ Saved${mine ? ` · ${msText(mine.ms)}` : ''}`, 'ok');
+  const chip = !s.locked && !w && d && (stale || (s.hinge_stale && !(mine && !mine.saved)));
+  $('reChip').style.display = chip ? 'flex' : 'none';
+  if (chip) { $('reChipT').textContent = `${s.name} is out of date` + (stale ? '' : ' (a join changed)'); $('reChipB').disabled = false; $('reChipB').textContent = '↻ Re-solve'; }
   let t = d && !w ? d.stats : null;
   if (t && mine && mine.blend) t = {...t, cut_m3: t.cut_m3 + mine.blend.cut_m3, fill_m3: t.fill_m3 + mine.blend.fill_m3};
   $('dSum').innerHTML = t ? cfBar(t, +d.ratio || 1.4) : '';
