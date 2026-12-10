@@ -575,7 +575,7 @@ function layer(L, key, paint, alpha = 1) {   // paint(g, x0, y0, x1, y1): draw i
   ctx.imageSmoothingEnabled = true; ctx.drawImage(L.c, 0, 0); ctx.restore();
 }
 
-function draw() {
+function drawNow() {
   const r = devicePixelRatio || 1;
   ctx.setTransform(r, 0, 0, r, 0, 0);
   ctx.fillStyle = '#14181c'; ctx.fillRect(0, 0, innerWidth, innerHeight);
@@ -599,7 +599,15 @@ function draw() {
   drawSections();
   drawGhost();
   scaleBar();
+  // layers from the later scripts: drains, joins + features, the profile line, the measure line
+  drawDrains(); if (drawFor === 'drain') drawSections();
+  drawLocks(); drawFeatures();
+  drawLine9();
+  drawMS(); showMS();
 }
+// One map draw per screen frame, however many mouse events come in between (drawNow is the sync one).
+let drawRaf = 0;
+function draw() { if (!drawRaf) drawRaf = requestAnimationFrame(() => { drawRaf = 0; drawNow(); }); }
 function scaleBar() {
   const target = 120 / view.s, p = 10 ** Math.floor(Math.log10(target));
   const m = [1, 2, 5, 10].map(k => k * p).filter(v => v <= target).at(-1), w = m * view.s;
@@ -638,7 +646,15 @@ const toMGA = c => c.map(([x, y]) => [x + D.origin[0], y + D.origin[1]]);
 const sel = () => SECS.find(s => s.id === selId);
 function edges(s) { return toLocal(s.coords); }
 
+let JOB = '';                    // the open project's name ('' for a plain survey file)
+const AFTER_SECS = [];           // parts added by later scripts, run in order after a good reply: drains, totals/lock/features, report, panel, 3D
 function setSecs(r) {
+  if (r.ok) JOB = r.project || '';
+  const ok = setSecsBase(r);
+  if (ok) for (const f of AFTER_SECS) f(r);
+  return ok;
+}
+function setSecsBase(r) {
   if (!r.ok) { flash(r.msg); return false; }
   SECS = r.sections;
   if (selId && !sel()) { selId = null; G = null; }
@@ -822,8 +838,16 @@ function startDraw() {
   $('bDraw').classList.add('on'); cv.style.cursor = 'crosshair';
   toolCard('New section: click each corner. Enter or double-click finishes · Backspace takes one back'); draw();
 }
-function endDraw() { drawPts = null; drawFor = null; $('bResetPoly').classList.remove('on'); $('bDraw').classList.remove('on'); cv.style.cursor = ''; toolCard(null); draw(); }
+function endDraw() {            // stops any tool: section, reset, drain, feature, profile, measure
+  const was = drawFor;
+  if (!MS) $('bMeas').classList.remove('on');
+  for (const id of ['bProf', 'bDrawDrain', 'bResetPoly', 'bDraw']) $(id).classList.remove('on');
+  drawPts = null; drawFor = null; cv.style.cursor = ''; toolCard(null); draw();
+  if (was === 'feature') { ftType = null; renderFeatures(); }
+}
+const FINISH = {};               // drawFor → its own finisher (drain, feature, profile, measure); sections and resets below
 async function finishDraw() {
+  if (FINISH[drawFor]) return FINISH[drawFor]();
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
   if (pts.length < 3) { flash('A section needs at least 3 corners'); return; }
   const forReset = drawFor === 'reset'; endDraw();
@@ -1073,7 +1097,9 @@ async function loadDesign(settings = null, commit = false) {
   renderDesign(); draw();
   if (queued) { const q = queued.settings; queued = null; loadDesign(q); }
 }
-function renderDesign() {
+const RENDER_DESIGN = [];        // parts added by later scripts, run in order after the base: joins/features, defaults, method, status
+function renderDesign() { renderDesignBase(); for (const f of RENDER_DESIGN) f(); }
+function renderDesignBase() {
   const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
   const method = d ? d.method : null, best = method === 'bestfit';
   $('mBest').classList.toggle('on', best); $('mPlane').classList.toggle('on', method === 'plane');
@@ -1878,9 +1904,13 @@ async function drChange(changes, commit = false, refit = null) {
   if (drQueued) { const q = drQueued; drQueued = null; drChange(q); }
 }
 function selectDrain(id) {
+  if (id && LP) { LP = null; lpHover = null; showLP(); }                 // the profile line closes
+  $('drMenu').classList.remove('on'); $('drMenuB').classList.remove('on');
+  if (id) { if (selId) clearPick(); if (ftSel) { ftSel = null; renderFeatures(); } }
   drSel = id; DRV = id ? clone(drOf(id)) : null; XS = null; drHoverCh = null;
   if (id && selId) { selId = null; G = null; DZ = null; renderList(); }
   $('drState').textContent = ''; renderDrains(); draw(); requestAnimationFrame(() => { drawProfile(); loadCross(); });
+  renderPanel();
 }
 // panel events
 $('bDrawDrain').onclick = () => {
@@ -2019,9 +2049,7 @@ addEventListener('keydown', e => {
 }, true);
 
 // finishing a drawn drain: an open line, 2 points or more
-const _finishDraw = finishDraw;
-finishDraw = async function () {
-  if (drawFor !== 'drain') return _finishDraw();
+FINISH.drain = async function () {
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
   if (pts.length < 2) { flash('A drain needs at least 2 points'); return; }
   endDraw();
@@ -2030,12 +2058,7 @@ finishDraw = async function () {
   DRS = r.drains; selectDrain(r.result); if (TL_ON) loadTimeline();
   flash('Drain added with a best-fit invert. Set its shape and limits on the right.');
 };
-const _endDraw = endDraw;
-endDraw = function () { $('bDrawDrain').classList.remove('on'); _endDraw(); };
-const _draw = draw;
-draw = function () { _draw(); if (D) { drawDrains(); if (drawFor === 'drain') drawSections(); } };
-const _setSecs = setSecs;
-setSecs = function (r) { const ok = _setSecs(r); if (ok && r.project) loadDrains(); else if (ok) { DRS = []; drSel = null; DRV = null; renderDrains(); } return ok; };
+AFTER_SECS.push(r => { if (r.project) loadDrains(); else { DRS = []; drSel = null; DRV = null; renderDrains(); } });
 const _select = select;
 select = async function (id) { if (id && drSel) selectDrain(null); return _select(id); };
 
@@ -2189,12 +2212,7 @@ let FTS = [], ftType = null, TOT = null, ftSel = null;   // ftSel = the picked f
 const FT = {nogo: ['No-go', '#ff6b5a'], cutonly: ['Cut only', '#ffa94d'], borrow: ['Borrow', '#c08a50'], fixed: ['Fixed', '#5fd3e0']};
 const fx = n => Math.round(n).toLocaleString();
 
-const _setSecs7 = setSecs;
-setSecs = function (r) {
-  const ok = _setSecs7(r);
-  if (ok) { TOT = r.totals || null; renderTotals(); renderLock(); if (r.project) loadFeatures(); else { FTS = []; renderFeatures(); } }
-  return ok;
-};
+AFTER_SECS.push(r => { TOT = r.totals || null; renderTotals(); renderLock(); if (r.project) loadFeatures(); else { FTS = []; renderFeatures(); } });
 const _renderList7 = renderList;
 renderList = function () {
   _renderList7();
@@ -2224,9 +2242,7 @@ $('bLock').onclick = async () => {
   const r = await pywebview.api.lock(s.id, !s.locked);
   if (setSecs(r)) { flash(s.locked ? `Unlocked ${s.name}` : `Locked ${s.name}. Sections next to it now join on to it.`); loadDesign(); }
 };
-const _renderDesign7 = renderDesign;
-renderDesign = function () {
-  _renderDesign7();
+RENDER_DESIGN.push(function renderWork() {
   const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design), el = $('dWork');
   if (!s || !d) { el.innerHTML = ''; return; }
   const w = d.work || {}, out = [];
@@ -2236,7 +2252,7 @@ renderDesign = function () {
   if (w.borrow_m3) out.push(`Borrow dug: <b>${fx(w.borrow_m3)} m³</b>`);
   for (const n of d.notes || []) out.push(`<span class="bad">${esc(n)}</span>`);
   el.innerHTML = out.join('<br>');
-};
+});
 
 async function loadFeatures() {
   const r = await pywebview.api.features();
@@ -2277,9 +2293,7 @@ for (const b of document.querySelectorAll('#ftPop [data-ft]')) b.onclick = () =>
     ? 'Fixed: click one point, or points along a line. Enter or double-click finishes'
     : `${FT[t][0]}: click each corner. Enter or double-click finishes · Backspace takes one back`); renderFeatures(); draw();
 };
-const _finishDraw7 = finishDraw;
-finishDraw = async function () {
-  if (drawFor !== 'feature') return _finishDraw7();
+FINISH.feature = async function () {
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]), t = ftType;
   if (t !== 'fixed' && pts.length < 3) { flash('An area needs at least 3 corners'); return; }
   if (!pts.length) { flash('Click a point first'); return; }
@@ -2287,8 +2301,6 @@ finishDraw = async function () {
   const rec = {type: t, coords: toMGA(pts), shape: t === 'fixed' ? 'line' : 'area'};
   ftDo(pywebview.api.add_feature(rec), `${FT[t][0]} added. Re-solve a Variable or Drain design to use it.`);
 };
-const _endDraw7 = endDraw;
-endDraw = function () { const f = drawFor === 'feature'; _endDraw7(); if (f) { ftType = null; renderFeatures(); } };
 function drawFeatures() {
   for (const f of FTS) {
     const c = f.xy, col = FT[f.type][1];
@@ -2319,8 +2331,6 @@ function drawLocks() {                    // locked sections: a thicker gold out
     ctx.strokeStyle = 'rgba(240,192,80,.9)'; ctx.lineWidth = 4; ctx.setLineDash([2, 3]); ctx.stroke(); ctx.setLineDash([]);
   }
 }
-const _draw7 = draw;
-draw = function () { _draw7(); if (D) { drawLocks(); drawFeatures(); } };
 for (const id of ['lHinge', 'lFixed']) $(id).onchange = () =>
   loadDesign(settingsFromUI(isLP(DZ?.design.method) ? DZ.design.method : 'lp'), true);
 
@@ -2392,14 +2402,13 @@ for (const [id, kinds] of [['expEzi', ['ezigrade']], ['expAll', ['ezigrade', 'cs
     $('expHint').textContent = `Saved ${r.paths.map(p => p.split('/').pop()).join(', ')} · ${fx(r.points)} points, ${fx(r.triangles)} triangles, ` +
       `${r.sections} section${r.sections === 1 ? '' : 's'}, ${r.drains} drain${r.drains === 1 ? '' : 's'} · ${r.seconds} s` +
       (r.skipped.length ? ` · left out: ${r.skipped.join(', ')}` : ''); };
-const _setSecs7b = setSecs;
-setSecs = function (r) { const ok = _setSecs7b(r); if (ok) loadReport(); return ok; };
+AFTER_SECS.push(() => loadReport());
 const _renderDrains7b = renderDrains;
 renderDrains = function () { _renderDrains7b(); loadReport(); };
 // ---------- Side bar (plan 4, U2): the Job when nothing is picked, else only the picked thing ----------
 // One pick at a time: a section, a drain or a feature. Every pick starts clean, so exits, the drain
 // pick, why-not and a preview never carry over from the last section.
-let JOB = '', pkWas = '';
+let pkWas = '';
 function clearPick() {
   EXITS = null; EXFOR = null; placeExit = false; WHY = null; whyHot = null; DZ = null; queued = null; G = null;
   if (brushOn) setBrush(false);
@@ -2435,19 +2444,13 @@ function toJob() {
 $('bJob').onclick = toJob;
 const _selectU2 = select;
 select = async function (id) { if (id) { clearPick(); if (ftSel) { ftSel = null; renderFeatures(); } } return _selectU2(id); };
-const _selectDrainU2 = selectDrain;
-selectDrain = function (id) {
-  if (id) { if (selId) clearPick(); if (ftSel) { ftSel = null; renderFeatures(); } }
-  _selectDrainU2(id); renderPanel();
-};
 const _renderListU2 = renderList;
 renderList = function () { _renderListU2(); renderPanel(); };
 const _renderDrainsU2 = renderDrains;
 renderDrains = function () { _renderDrainsU2(); renderPanel(); };
 const _renderFeaturesU2 = renderFeatures;
 renderFeatures = function () { _renderFeaturesU2(); renderPanel(); };
-const _setSecsU2 = setSecs;
-setSecs = function (r) { if (r.ok) JOB = r.project || ''; const ok = _setSecsU2(r); if (ok) renderPanel(); return ok; };
+AFTER_SECS.push(() => renderPanel());
 
 // Pick a feature on the map: inside an area, or near a fixed point or line. It sits on top of sections.
 function inPoly(c, x, y) {
@@ -2508,8 +2511,6 @@ async function goPondLeft() {
 const _renderPanelU5 = renderPanel;
 renderPanel = function () { _renderPanelU5(); if (!$('panel').classList.contains('pk')) pondsLeft(); };
 // U6: the drain's ⋯ (CSV, Delete) closes on every pick, like the section's.
-const _selectDrainU6 = selectDrain;
-selectDrain = function (id) { $('drMenu').classList.remove('on'); $('drMenuB').classList.remove('on'); return _selectDrainU6(id); };
 </script>
 <script>
 // ---------- Step 9: profile tool, satellite background, presets + saved defaults ----------
@@ -2679,16 +2680,12 @@ $('bProf').onclick = () => {
   drawPts = []; drawFor = 'profile'; $('bProf').classList.add('on'); cv.style.cursor = 'crosshair';
   toolCard('Profile: click points along the line. Enter or double-click finishes'); draw();
 };
-const _finishDraw9 = finishDraw;
-finishDraw = async function () {
-  if (drawFor !== 'profile') return _finishDraw9();
+FINISH.profile = async function () {
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
   if (pts.length < 2) { flash('A profile needs at least 2 points'); return; }
   endDraw();
   LP = {path: pts}; await loadLP();
 };
-const _endDraw9 = endDraw;
-endDraw = function () { $('bProf').classList.remove('on'); _endDraw9(); };
 async function loadLP() {
   if (!LP) return;
   const r = await pywebview.api.profile(toMGA(LP.path));
@@ -2764,8 +2761,6 @@ function drawLine9() {
     ctx.beginPath(); ctx.arc(sx(e), sy(n), 7, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
   }
 }
-const _draw9 = draw;
-draw = function () { _draw9(); if (D) drawLine9(); };
 // a design change moves the design line: refresh the open profile
 const _afterChange9 = afterChange;
 afterChange = async function (...a) { const r = await _afterChange9(...a); if (LP) loadLP(); return r; };
@@ -2780,15 +2775,11 @@ $('bMeas').onclick = () => {
   setBrush(false); drawPts = []; drawFor = 'measure'; $('bMeas').classList.add('on'); cv.style.cursor = 'crosshair';
   toolCard('Measure: click points for distance, slope and area. Enter or double-click finishes'); draw();
 };
-const _finishDrawM = finishDraw;
-finishDraw = async function () {
-  if (drawFor !== 'measure') return _finishDrawM();
+FINISH.measure = async function () {
   const pts = drawPts.filter((p, i) => i === 0 || p[0] !== drawPts[i - 1][0] || p[1] !== drawPts[i - 1][1]);
   endDraw();
   MS = pts.length >= 2 ? pts : null; $('bMeas').classList.toggle('on', !!MS); showMS();
 };
-const _endDrawM = endDraw;
-endDraw = function () { if (!MS) $('bMeas').classList.remove('on'); _endDrawM(); };
 function natAt([x, y]) { const i = nearest(x, y); return i < 0 ? null : D.z[i]; }
 // natural + finished heights from the app (the whole job's finished ground, like the Design map), cached per point
 const HZ = new Map(); let hzBusy = false, hzDesigns = 0;
@@ -2845,8 +2836,6 @@ function drawMS() {
   ctx.lineWidth = 2; ctx.strokeStyle = '#7fe0c0'; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
   pts.forEach(([x, y], i) => dot(sx(x), sy(y), i ? 3.5 : 5, '#7fe0c0'));
 }
-const _drawM = draw;
-draw = function () { _drawM(); if (D) { drawMS(); showMS(); } };
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && MS && !drawPts && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) { MS = null; $('bMeas').classList.remove('on'); showMS(); draw(); }
 });
@@ -2871,9 +2860,7 @@ function renderPre() {
   $('preDef').classList.toggle('on', !!n && n === PREFS.default);
   $('preHint').textContent = PREFS.default ? `New sections start from ★ ${PREFS.default}` : 'New sections start from the built-in defaults';
 }
-const _renderDesign9 = renderDesign;
-renderDesign = function () {
-  _renderDesign9();
+RENDER_DESIGN.push(function renderDefaults() {
   const s = sel(), d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
   if (s && !d && !(WHY && WHY.sid === selId)) {          // no design yet: show your saved defaults
     const v = {...PLANE_DEF, ...defaults()};
@@ -2882,7 +2869,7 @@ renderDesign = function () {
     put('rDrain', 'lDrain', v.drain_min);
     if (document.activeElement !== $('dSpacing')) $('dSpacing').value = v.spacing;
   }
-};
+});
 $('preSel').onchange = () => {
   renderPre();
   const n = $('preSel').value, p = PREFS.presets[n];
@@ -2917,8 +2904,6 @@ $('preDel').onclick = async () => {
   const n = $('preSel').value; if (!n) return;
   applyPrefs(await pywebview.api.preset_delete(n)); renderDesign(); flash(`Deleted preset ${n}`);
 };
-const _selectDrain9 = selectDrain;
-selectDrain = function (id) { if (id && LP) { LP = null; lpHover = null; showLP(); } return _selectDrain9(id); };
 (async function initPrefs() {
   while (!window.pywebview || !pywebview.api || !pywebview.api.prefs) await new Promise(r => setTimeout(r, 50));
   const p = await pywebview.api.prefs(); applyPrefs(p);
@@ -2941,9 +2926,7 @@ function limitsOn(m) {           // limits set away from the built-in start (a b
   }
   return n;
 }
-const _renderDesignU3 = renderDesign;
-renderDesign = function () {
-  _renderDesignU3();
+RENDER_DESIGN.push(function renderMethod() {
   const s = sel(), w = WHY && WHY.sid === selId ? WHY.settings : null;
   const d = DZ && DZ.sid === selId ? DZ.design : (s && s.design);
   const m = (w ? w.method : d && d.method) || 'none', D = $('design');
@@ -2954,7 +2937,7 @@ renderDesign = function () {
   else if (bb.nextElementSibling !== $('drainBox')) D.insertBefore(bb, $('drainBox'));
   const n = isLP(m) ? limitsOn(m) : 0;
   $('limOn').textContent = n ? `(${n} on)` : '';
-};
+});
 $('bMenu').onclick = () => { const on = !$('dMenu').classList.contains('on'); $('dMenu').classList.toggle('on', on); $('bMenu').classList.toggle('on', on); };
 const _clearPickU3 = clearPick;
 clearPick = function () { _clearPickU3(); for (const id of ['dMenu', 'bMenu', 'drMenu', 'drMenuB']) $(id).classList.remove('on'); hintCard(null); };
@@ -2994,8 +2977,7 @@ function renderStatus() {
   if (t && mine && mine.blend) t = {...t, cut_m3: t.cut_m3 + mine.blend.cut_m3, fill_m3: t.fill_m3 + mine.blend.fill_m3};
   $('dSum').innerHTML = t ? `Cut <b>${fx(t.cut_m3)}</b> · Fill <b>${fx(t.fill_m3)}</b> m³ · max cut <b>${t.max_cut.toFixed(2)}</b> m` : '';
 }
-const _renderDesignU4 = renderDesign;
-renderDesign = function () { _renderDesignU4(); renderStatus(); };
+RENDER_DESIGN.push(renderStatus);
 // A slider gives up keyboard focus when you let go of it, so the arrow keys move the map, not the setting.
 document.addEventListener('pointerup', () => { const a = document.activeElement; if (a && a.type === 'range') a.blur(); });
 addEventListener('keydown', e => {
@@ -3502,12 +3484,9 @@ $('v3Top').onclick = () => { V3.cam.el = 89; v3Draw(); };
   addEventListener('resize', () => V3.on && v3Redraw());
   addEventListener('keydown', e => { if (e.key === 'Escape' && V3.on && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) v3Open(false); });
 })();
-{ const _ss = setSecs; setSecs = function (r) { const ok = _ss(r); if (V3.on) v3Load(); return ok; }; }
+AFTER_SECS.push(() => { if (V3.on) v3Load(); });
 { const _ld = loadDrains; loadDrains = async function (...a) { const out = await _ld(...a); if (V3.on) v3Load(); return out; }; }
 
-// One map draw per screen frame, however many mouse events come in between.
-const drawNow = draw; let drawRaf = 0;
-draw = function () { if (!drawRaf) drawRaf = requestAnimationFrame(() => { drawRaf = 0; drawNow(); }); };
 </script>
 </body>
 </html>

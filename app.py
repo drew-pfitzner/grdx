@@ -60,12 +60,27 @@ class Api:
         self.surf = None
         self.secs = None
 
+    # ---------- One cache for everything worked out from the job: kept until the next event ----------
+    def _ev(self) -> int:
+        """Events in the log so far: the key every per-event cache starts with."""
+        return self.secs.log.count() if self.secs else 0
+
+    def _hit(self, name, key):
+        """The kept result for `name` if it was made with this key (key[0] = event count), else None."""
+        c = self.__dict__.get("_cache", {}).get(name)
+        return c[1] if c and c[0] == key else None
+
+    def _keep(self, name, key, out):
+        self.__dict__.setdefault("_cache", {})[name] = (key, out)
+        return out
+
     def _open_project(self, name):
         d = project.PROJECTS / name
         if not (d / "survey/points.csv").exists():
             project.create(name, project.SURVEY_DIR / "WPN Survey.path", root=project.PROJECTS)
         pts = project.load_points(d)
         self.dir, self.surf, self.secs = d, Surface(pts), Sections(d)
+        self._cache, self._relief = {}, None
         self.pts = pts
         return pts
 
@@ -84,7 +99,7 @@ class Api:
             out.append({**s, "ha": round(area_m2(s["coords"]) / 1e4, 2), **f})
         ez = [f.name for f in sorted(project.SURVEY_DIR.glob("*.ezigrade"))] if project.SURVEY_DIR.exists() else []
         return {"ok": True, "project": self.dir.name, "sections": out, "ezigrade": ez, "totals": workflow.totals(out, blends=self._blend_stats()),
-                "events": len(self.secs.log.events())}
+                "events": self._ev()}
 
     def _blend_stats(self):
         """{section id: blend stats} for the paddock totals (cached per event with the bands)."""
@@ -331,9 +346,8 @@ class Api:
     def _arrivals(self, s, spacing):
         """Water that runs into this section from outside (step 11), on the finished ground without it:
         the other sections as they stand now, their blends, the drains. Cached until the next event."""
-        key = (len(self.secs.log.events()), s["id"], spacing, tuple(map(tuple, s["coords"])))
-        cache = self.__dict__.setdefault("_arr", {})
-        if key not in cache:
+        key = (self._ev(), s["id"], spacing, tuple(map(tuple, s["coords"])))
+        if (hit := self._hit("arr", key)) is None:
             ground, drs = self._ground("design", skip=s["id"]), self._finished()[2]
 
             def outside(e, n):
@@ -341,9 +355,8 @@ class Api:
                 for rec, xs in drs:
                     z = channel.burn(rec, xs, e, n, z)
                 return z
-            cache.clear()
-            cache[key] = inflow.arrivals(self.surf, s["coords"], outside, spacing)
-        return cache[key]
+            hit = self._keep("arr", key, inflow.arrivals(self.surf, s["coords"], outside, spacing))
+        return hit
 
     def _work(self, s):
         """Locked neighbours near this section (with a sampler of their design) and every feature."""
@@ -440,7 +453,7 @@ class Api:
                 "nu": g.nu, "nv": g.nv, "spacing": g.spacing, "bearing": g.bearing, "idx": idx.tolist(),
                 "x": [round(v, 2) for v in x], "y": [round(v, 2) for v in y],
                 "nat": [round(v, 3) for v in nat], "dz": [round(v, 3) for v in dz],
-                "blend": bd and bd["stats"], "events": len(self.secs.log.events())}
+                "blend": bd and bd["stats"], "events": self._ev()}
 
     def _patch(self, sid, coords, g, d, bd, margin=40.0, max_edge=80.0):
         """The section's design as triangles, joined to the ground round it (plan 3, step 13): its cells,
@@ -694,9 +707,9 @@ class Api:
 
     def _layers(self):
         """Every designed (not out-of-date) section: grid, heights, sampler and blend. Cached per event."""
-        key = len(self.secs.log.events())
-        if getattr(self, "_lay", None) and self._lay[0] == key:
-            return self._lay[1]
+        key = self._ev()
+        if (hit := self._hit("lay", key)) is not None:
+            return hit
         nat = self._ground("natural")
         out = []
         for s in self.secs.all().values():
@@ -710,7 +723,7 @@ class Api:
                                 "smp": smp, "field": blend.Field(s["coords"], smp, nat, b) if b else None})
                 except Exception:
                     pass
-        self._lay = (key, out)
+        self._keep("lay", key, out)
         return out
 
     def _band(self, sid, coords, rec, g, d):
@@ -725,14 +738,14 @@ class Api:
 
     def _bands(self):
         """{section id: band} for every designed section with a blend. Cached per event."""
-        key = len(self.secs.log.events())
-        if getattr(self, "_bnd", None) and self._bnd[0] == key:
-            return self._bnd[1]
+        key = self._ev()
+        if (hit := self._hit("bnd", key)) is not None:
+            return hit
         out = {}
         for L in self._layers():
             if L["field"]:
                 out[L["id"]] = self._band(L["id"], L["coords"], L["rec"], L["g"], L["d"])
-        self._bnd = (key, out)
+        self._keep("bnd", key, out)
         return out
 
     def _drain_view(self, rec, xs, ratio=None):
@@ -771,7 +784,7 @@ class Api:
                 except Exception as e:
                     out.append({"id": d["id"], "name": d["name"], "path_xy": [[round(a - self.surf.e0, 2), round(b - self.surf.n0, 2)] for a, b in d["path"]],
                                 "error": str(e), "rec": {k: v for k, v in d.items() if k != "invert"}})
-            return {"ok": True, "drains": out, "events": len(self.secs.log.events())}
+            return {"ok": True, "drains": out, "events": self._ev()}
         except Exception as e:
             return _err(e)
 
@@ -807,7 +820,7 @@ class Api:
                          f"Drain {rec['name']}: {what} · cut {rep['cut_m3']:,} / fill {rep['fill_m3']:,} m³")
                 self.secs.set_drain(did, data, label)
             return {"ok": True, "committed": bool(commit), "view": self._drain_view({**rec, "id": did}, xs),
-                    "events": len(self.secs.log.events())}
+                    "events": self._ev()}
         except Exception as e:
             return _err(e)
 
@@ -928,9 +941,9 @@ class Api:
     def _finished(self):
         """The finished ground: natural, each designed section over it, drains cut in.
         Cached until the next event. Returns (f(E, N) → z, designed sections, [(drain rec, xs)], skipped)."""
-        key = len(self.secs.log.events())
-        if getattr(self, "_fin", None) and self._fin[0] == key:
-            return self._fin[1]
+        key = self._ev()
+        if (hit := self._hit("fin", key)) is not None:
+            return hit
         secs = [s for s in self.secs.all().values() if s.get("design") and not s["design"].get("stale")]
         skipped = [s["name"] for s in self.secs.all().values() if s.get("design") and s["design"].get("stale")]
         drs = []
@@ -947,7 +960,7 @@ class Api:
                 z = channel.burn(rec, xs, e, n, z)
             return z
         out = (design, secs, drs, skipped)
-        self._fin = (key, out)
+        self._keep("fin", key, out)
         return out
 
     def _job_surface(self, max_edge=150.0):
@@ -1104,9 +1117,9 @@ class Api:
                 return self._relief["pack"]
             if not self.secs:
                 raise RuntimeError("Open a project to see the design")
-            key = (len(self.secs.log.events()), view)
-            if getattr(self, "_relief_d", None) and self._relief_d[0] == key:
-                return self._relief_d[1]
+            key = (self._ev(), view)
+            if (hit := self._hit("relief_d", key)) is not None:
+                return hit
             job, secs, drs, _, _ = self._job_surface(max_edge)
             x, y = job["e"] - surf.e0, job["n"] - surf.n0
             t = job["tris"]
@@ -1117,7 +1130,7 @@ class Api:
             if view == "diff":
                 ch = np.abs(val[np.abs(val) > 0.005])
                 out["dz_scale"] = round(float(np.percentile(ch, 98)), 3) if ch.size else 0.1
-            self._relief_d = (key, out)
+            self._keep("relief_d", key, out)
             return out
         except Exception as e:
             return _err(e)
@@ -1132,9 +1145,9 @@ class Api:
             b64 = lambda a: base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
             if not self.secs:
                 raise RuntimeError("Open a project to see it in 3D")
-            key = (len(self.secs.log.events()), sid, cells)
-            if getattr(self, "_v3", None) and self._v3[0] == key:
-                return self._v3[1]
+            key = (self._ev(), sid, cells)
+            if (hit := self._hit("v3", key)) is not None:
+                return hit
             t0 = time.perf_counter()
             secs = self.secs.all()
             xy = self.surf.xy
@@ -1164,7 +1177,7 @@ class Api:
                                  "designed": bool(s.get("design"))} for s in secs.values()],
                    "drains": [{"name": d["name"], "xy": rel(d["path"])} for d in self.secs.drains().values()],
                    "sid": sid, "events": key[0], "seconds": round(time.perf_counter() - t0, 2)}
-            self._v3 = (key, out)
+            self._keep("v3", key, out)
             return out
         except Exception as e:
             return _err(e)
@@ -1199,9 +1212,9 @@ class Api:
             loss = max(0.0, float(st.get("loss_mm_h") or 0))
             drain_h = max(0.0, min(24.0, float(st.get("drain_h", 3) or 0)))
             on = "natural" if st.get("on") == "natural" else "design"
-            key = (len(self.secs.log.events()), sid, on, round(mm_h, 3), hours, loss, drain_h, cells)
-            if getattr(self, "_rain", None) and self._rain[0] == key:
-                return self._rain[1]
+            key = (self._ev(), sid, on, round(mm_h, 3), hours, loss, drain_h, cells)
+            if (hit := self._hit("rain", key)) is not None:
+                return hit
             t0 = time.perf_counter()
             e_lo, n_lo, e_hi, n_hi = self._area3d(sid)
             sp = max(2.0, math.ceil(math.sqrt((e_hi - e_lo) * (n_hi - n_lo) / cells) * 2) / 2)
@@ -1224,7 +1237,7 @@ class Api:
                    "frame_s": r["frame_s"], "nframes": int(len(r["frames"])), "t_rain": r["t_rain"], "t_end": r["t_end"],
                    "frames": base64.b64encode(np.ascontiguousarray(r["frames"]).tobytes()).decode(),
                    "summary": sm, "events": key[0], "seconds": round(time.perf_counter() - t0, 2)}
-            self._rain = (key, out)
+            self._keep("rain", key, out)
             return out
         except Exception as e:
             return _err(e)
@@ -1247,7 +1260,8 @@ class Api:
     def load(self, sid):
         try:
             kind, _, name = sid.partition(":")
-            self._relief = self._relief_d = self._fin = None
+            self._relief = None
+            self._cache = {}                     # every per-event result belonged to the last job
             if kind == "project":
                 return _pack(self._open_project(name))
             self.dir = self.surf = self.secs = None

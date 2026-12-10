@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import brentq
 
-from .surface import Grid, Surface, inside, make_grid, plane_fit
+from .surface import Grid, Surface, inside, make_grid, plane_fit, uv
 
 DEFAULTS = {"method": "bestfit", "main_pct": 0.1, "cross_pct": 0.0, "bearing": None, "ratio": 1.4, "spacing": 5.0}
 # Variable slope (step 5). Grades in %, smoothing in % change of grade per 100 m, cut/fill/heights in m,
@@ -33,9 +33,7 @@ STORE: Path | None = None        # history/grids/ of the open project: where var
 
 
 def _uv(g: Grid, ref, bearing):
-    t = np.radians(bearing)
-    de, dn = g.e - ref[0], g.n - ref[1]
-    return de * np.sin(t) + dn * np.cos(t), de * np.cos(t) - dn * np.sin(t)
+    return uv(g.e, g.n, ref, bearing)
 
 
 def balance(r: np.ndarray, ratio: float, imp: float = 0.0, w=None) -> float:
@@ -100,9 +98,7 @@ def solve(surf: Surface, coords, settings: dict | None = None) -> tuple[dict, Gr
 
 def heights(rec: dict, e, n) -> np.ndarray:
     """Design height anywhere, from a saved record."""
-    t = np.radians(rec["bearing"])
-    de, dn = np.asarray(e) - rec["ref"][0], np.asarray(n) - rec["ref"][1]
-    u, v = de * np.sin(t) + dn * np.cos(t), de * np.cos(t) - dn * np.sin(t)
+    u, v = uv(e, n, rec["ref"], rec["bearing"])
     return rec["h"] - rec["main_pct"] / 100 * u - rec["cross_pct"] / 100 * v
 
 

@@ -116,7 +116,7 @@ is about changing it. Say in the handover note which saved designs changed and b
   shown as "Preview (10 m)". Let go → the full 5 m solve as now, and the status says when it is done.
   Also skip the 20 m width pass when the saved design's blend field can be reused (outline unchanged).
   Target: drag preview < 1 s on S3; full solve unchanged to the mm.
-- [ ] **S3. Tidy.** No behaviour change. Fold the wrapper chains in `ui/app.html` (`draw`,
+- [x] **S3. Tidy.** No behaviour change. Fold the wrapper chains in `ui/app.html` (`draw`,
   `renderDesign`, `load`, `renderList`, `renderDrains`, …) back into one function each. One `uv(e, n,
   origin, bearing)` in `surface.py`, used by design, grid_sampler, make_grid and the KML. One per-event
   cache helper in `app.py` for `_lay`, `_bnd`, `_fin`, `_arr`, `_samplers`, `_relief`. Test: headless
@@ -158,3 +158,8 @@ Files: docs/PLAN.md, docs/archive/PLAN-v4.md.
 **S1 replay once per event (2026-12-10).** `Log.events()` re-reads the file only when its size/mtime changed (returns a list copy). `replay_all(events, start)` carries on from a cached replay, and states share unchanged items: `_apply` copies an item before changing it (copy on write), not the whole job per event. `Sections._replay()` keeps it on `log.replays`; `all/features/drains/state_at` return deep copies, so callers may still change what they get.
 WPN: `sections()` 0.91 → 0.27 s cold, 0.012 s warm; S3 preview 4.35 → 2.43 s; state identical to a full replay (22 items). Tests 94 pass (`lpx` old).
 Gotcha: states from `_replay()` are shared; never change them in place. Files: grdx/history.py, grdx/sections.py, docs/PLAN.md.
+
+**S3 tidy (2026-12-10).** UI: `draw` is one function again (`drawNow` lists every layer, `draw()` = one per frame); `endDraw` stops every tool; `finishDraw` hands off to `FINISH[drawFor]` (drain, feature, profile, measure); `renderDesign` = `renderDesignBase` + `RENDER_DESIGN` parts (work, defaults, method, status); `setSecs` = `setSecsBase` + `AFTER_SECS` (drains, totals, report, panel, 3D); `selectDrain` folded. 22 one- or two-deep wrappers left (select, renderList, load…). Python: `surface.uv()` used by design, heights and `grid_sampler`; `app.py` has one per-event cache (`_ev`, `_hit`, `_keep`); `load()`/`_open_project` clear it (before, `_lay`, `_bnd`, `_v3`, `_rain` could outlive a project switch).
+Tested: headless Chrome, same results old vs new (picks, method panels, tools + Esc, feature/drain/profile finishers, events); job surface, S12 design and water byte-identical to S1. Tests 94 pass.
+Harness (scratchpad, not in repo): `bridge.py` serves ui/app.html on a WPN copy, `run.mjs` drives headless Chrome over CDP with Node's WebSocket.
+Files: ui/app.html, app.py, grdx/surface.py, grdx/design.py, grdx/channel.py, docs/PLAN.md.

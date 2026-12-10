@@ -601,13 +601,12 @@ def grid_sampler(g, d):
     m = g.mask & np.isfinite(d)
     _, (ii, jj) = ndimage.distance_transform_edt(~m, return_indices=True)
     full = d[ii, jj]
-    t = np.radians(g.bearing)
+    from .surface import uv
     E0, N0 = g.e[0, 0], g.n[0, 0]
 
     def f(e, n):
-        de, dn = np.asarray(e, float) - E0, np.asarray(n, float) - N0
-        j = (de * np.sin(t) + dn * np.cos(t)) / g.spacing
-        i = (de * np.cos(t) - dn * np.sin(t)) / g.spacing
+        u, v = uv(e, n, (E0, N0), g.bearing)
+        j, i = u / g.spacing, v / g.spacing
         return ndimage.map_coordinates(full, [i.ravel(), j.ravel()], order=1, mode="nearest").reshape(np.shape(e))
     return f
 

@@ -34,6 +34,14 @@ class Surface:
         return self._f(np.asarray(e) - self.e0, np.asarray(n) - self.n0)
 
 
+def uv(e, n, origin, bearing):
+    """Metres along the bearing (u, downhill) and to its right (v) from origin (E, N). Every grid,
+    plane and sampler in GRDX turns to its bearing through this one function."""
+    t = np.radians(bearing)
+    de, dn = np.asarray(e, float) - origin[0], np.asarray(n, float) - origin[1]
+    return de * np.sin(t) + dn * np.cos(t), de * np.cos(t) - dn * np.sin(t)
+
+
 def on_survey(surf: Surface, e, n, reach: float = 30.0) -> np.ndarray:
     """True where the ground was surveyed: inside the triangles and within `reach` m of a point
     (the outer triangles bridge empty notches; those don't count)."""
