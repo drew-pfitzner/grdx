@@ -2,7 +2,7 @@
 
 Suggest: first the cheap way. Can the water run out along a drain cut (least-cut path from the pond
 floor to the exit, best-fit invert, no deeper than `drain_max`)? If not, grow a section out from the
-pond along that path, one 20 m ring at a time, solving each on the 20 m preview grid, until the design
+pond along that path (and round its rim), 20 m more each ring, solving each on the 20 m preview grid, until the design
 fits your mode and limits. Fit to my limits: skip the drain, grow the section, or say it can't be done
 (the why-not fixes for the biggest section tried).
 
@@ -35,6 +35,10 @@ PASS = ("import_m3", "knot", "smooth", "cross_min", "cross_max", "min_z", "max_z
 END_TOL = 0.05           # a drain must come out within 5 cm of the ground at the exit
 WET = 0.02               # pond depth that counts, m
 DIG = 20.0               # path cost: each m of ground above the pond floor costs this × length
+RISE = 0.10              # a grown section takes in ground up to this far above the pond level per ring, m
+SMOOTH = 10.0            # round off stair-steps and notches narrower than this, m
+CORNERS = 10             # aim for no more corners than this on a grown section
+TOL_MAX = 15.0           # ...but never let the edge stray more than this from the ground it follows, m
 
 
 def _num(v):
@@ -147,8 +151,9 @@ def try_drain(path: np.ndarray, pond: dict, lim: dict, base, name: str, into_dra
 
 # ---------- The section way: grow a polygon ----------
 
-def outline(mask: np.ndarray, g) -> list[list[float]]:
-    """Outer edge of the cells in mask (biggest 4-way piece, holes filled), as an [E, N] ring."""
+def outline(mask: np.ndarray, g, tol: float | None = None) -> list[list[float]]:
+    """Outer edge of the cells in mask (biggest 4-way piece, holes filled), as an [E, N] ring,
+    straightened to within `tol` m (default half a cell)."""
     lab, k = ndimage.label(mask)
     if k == 0:
         raise ValueError("Empty area")
@@ -185,8 +190,44 @@ def outline(mask: np.ndarray, g) -> list[list[float]]:
     die, din_ = (g.e[1, 0] - e0, g.n[1, 0] - n0) if nv > 1 else (0.0, g.spacing)
     dje, djn = (g.e[0, 1] - e0, g.n[0, 1] - n0) if nu > 1 else (g.spacing, 0.0)
     en = np.column_stack([e0 + r[:, 0] * die + r[:, 1] * dje, n0 + r[:, 0] * din_ + r[:, 1] * djn])
-    en = simplify(np.vstack([en, en[:1]]), g.spacing / 2)[:-1]
+    en = simplify(np.vstack([en, en[:1]]), g.spacing / 2 if tol is None else tol)[:-1]
     return en.round(3).tolist()
+
+
+def with_corner(ring: list, p) -> list:
+    """The ring with p as a corner, put in the edge it is nearest (so straightening never cuts the exit off)."""
+    c = np.asarray(ring, float)
+    a, b = c, np.roll(c, -1, axis=0)
+    ab = b - a
+    t = np.clip(((p[0] - a[:, 0]) * ab[:, 0] + (p[1] - a[:, 1]) * ab[:, 1]) / np.maximum((ab ** 2).sum(1), 1e-12), 0, 1)
+    d = np.hypot(a[:, 0] + t * ab[:, 0] - p[0], a[:, 1] + t * ab[:, 1] - p[1])
+    k = int(np.argmin(d))
+    if min(np.hypot(*(c[k] - p)), np.hypot(*(c[(k + 1) % len(c)] - p))) < FINE:
+        return ring                         # a corner is already there
+    return ring[:k + 1] + [[round(float(p[0]), 3), round(float(p[1]), 3)]] + ring[k + 1:]
+
+
+def _disk(r_cells: int) -> np.ndarray:
+    k = np.arange(-r_cells, r_cells + 1)
+    return np.hypot(*np.meshgrid(k, k)) <= r_cells + 1e-9
+
+
+def tidy(area: np.ndarray, g, keep=None, corners: int = CORNERS) -> list[list[float]]:
+    """A section edge that follows `area` with few corners: round off the stair-steps and notches,
+    then straighten as far as it takes (up to TOL_MAX m off) to get down to `corners` corners."""
+    r = max(1, int(round(SMOOTH / g.spacing)))
+    pad = np.pad(area, r + 1)
+    sm = ndimage.binary_opening(ndimage.binary_closing(pad, _disk(r)), _disk(r))[r + 1:-r - 1, r + 1:-r - 1]
+    sm = sm & (area if keep is None else keep)                 # filling a notch never goes off the allowed ground
+    if not sm.any():
+        sm = area
+    tol, best = g.spacing, None
+    while tol <= TOL_MAX + 1e-9:
+        best = outline(sm, g, tol)
+        if len(best) <= corners:
+            break
+        tol += g.spacing / 2
+    return best
 
 
 def _bearing(a, b) -> float:
@@ -246,41 +287,65 @@ def _avoided(e, n, avoid) -> np.ndarray:
 
 
 def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: dict, work=None,
-         spacing: float = PREVIEW, ring0: float = PREVIEW, ring_max: float | None = None, avoid=None) -> dict:
+         spacing: float = PREVIEW, ring0: float = PREVIEW, ring_max: float | None = None, avoid=None,
+         ground=None, drains=None) -> dict:
     """Grow a section out from the pond along the path, a 20 m ring at a time, until a design solved on
     `spacing` fits. Rings start at ring0 (the accept step starts where the preview fitted)."""
     from .design import solve
-    g = _window(surf, [path.min(0), path.max(0)], PREVIEW, margin=float(lim["grow_max"]) + 2 * PREVIEW)
-    # pond cells onto the 20 m grid
-    pe, pn = g5.e[pond["mask"]], g5.n[pond["mask"]]
-    seed = np.zeros(g.mask.shape, bool)
-    for e, n in zip(pe, pn):
-        seed.flat[int(np.argmin(np.abs(g.e - e) + np.abs(g.n - n)))] = True
-    # distance from every cell to the path; cells past the exit (along the last leg) are left out,
-    # so the exit sits on the section's edge
-    d = np.full(g.e.shape, np.inf)
+    # the shape is worked out on the 5 m grid (round, follows the ground); only the solve is on `spacing`
+    g = _window(surf, [path.min(0), path.max(0)], FINE, margin=float(lim["grow_max"]) + 2 * PREVIEW,
+                ground=ground, drains=drains)
+    A = np.linalg.inv([[g.e[1, 0] - g.e[0, 0], g.e[0, 1] - g.e[0, 0]],
+                       [g.n[1, 0] - g.n[0, 0], g.n[0, 1] - g.n[0, 0]]])   # E, N → cell (i, j)
+
+    def ci(e, n):
+        ij = np.rint(A @ np.vstack([np.ravel(e) - g.e[0, 0], np.ravel(n) - g.n[0, 0]])).astype(int)
+        return np.clip(ij[0], 0, g.e.shape[0] - 1), np.clip(ij[1], 0, g.e.shape[1] - 1)
+
+    seed = np.zeros(g.mask.shape, bool)     # the pond and the path
+    seed[ci(g5.e[pond["mask"]], g5.n[pond["mask"]])] = True
     for (x1, y1), (x2, y2) in zip(path[:-1], path[1:]):
-        dx, dy = x2 - x1, y2 - y1
-        L = dx * dx + dy * dy
-        t = np.clip(((g.e - x1) * dx + (g.n - y1) * dy) / L, 0, 1) if L else 0
-        d = np.minimum(d, np.hypot(g.e - x1 - t * dx, g.n - y1 - t * dy))
+        k = max(2, int(np.hypot(x2 - x1, y2 - y1) / (FINE / 2)))
+        seed[ci(np.linspace(x1, x2, k), np.linspace(y1, y2, k))] = True
+    d = ndimage.distance_transform_edt(~seed) * FINE
+    wet = np.zeros(g.mask.shape, bool)
+    wet[ci(g5.e[pond["mask"]], g5.n[pond["mask"]])] = True
+    dp = ndimage.distance_transform_edt(~wet) * FINE    # from the pond alone
     tail = path[-1] - path[max(0, len(path) - 4)]
-    ahead = ((g.e - to[0]) * tail[0] + (g.n - to[1]) * tail[1]) > 0
-    over = np.zeros(g.mask.shape, bool)     # a cell touching a designed section (any corner) is out
-    h = PREVIEW / 2
+    ahead = ((g.e - to[0]) * tail[0] + (g.n - to[1]) * tail[1]) > 0   # past the exit: out (exit on the edge)
+    over = np.zeros(g.mask.shape, bool)     # a cell touching a designed section (any corner) is out,
+    h = FINE / 2                            # and so is a band round it the straightening could cut across
     for de, dn in ((-h, -h), (h, -h), (h, h), (-h, h)) if avoid else ():
         over |= _avoided(g.e + de, g.n + dn, avoid)
+    if over.any():
+        over = ndimage.distance_transform_edt(~over) * FINE <= TOL_MAX
     keep = g.survey & ~ahead & ~over        # never past the survey, never over a design
+    z = np.where(g.mask, g.z, np.inf)
+    level = float(pond.get("level", pond["floor"]))
+
+    def ring(r):
+        """Everything within r of the pond and path, plus the rim round the pond (ground from its level
+        up to RISE a ring above it, within 2r of the pond) so the edge follows the lay of the land, not a
+        box. Ground below the level (falling away past the spill) isn't rim: it would widen the exit."""
+        low = (z >= level - WET) & (z <= level + RISE * r / PREVIEW) & (dp <= 2 * r) & keep
+        lab, _ = ndimage.label(low | seed)
+        low &= np.isin(lab, np.unique(lab[seed]))
+        a = ((d <= r) | low) & keep
+        lab, k = ndimage.label(a)
+        if k > 1:                           # the piece with the pond in it
+            a = lab == np.bincount(lab[seed & a]).argmax() if (seed & a).any() else a
+        return a
+
     st = settings_for(mode, lim, pond, to, spacing)
     if work:
         st["_work"] = work
-    tried, area = [], (seed | (d <= PREVIEW)) & keep
+    tried = []
     r, rmax = PREVIEW, float(lim["grow_max"] if ring_max is None else ring_max)
     while r < ring0 - 1e-6:
-        area = ndimage.binary_dilation(area, structure=np.ones((3, 3))) & keep
         r += PREVIEW
     while True:
-        coords = outline(area, g)
+        area = ring(r)
+        coords = with_corner(tidy(area, g, keep), to)
         try:
             rec, gg, dd = solve(surf, coords, st)
             why = drains_to(rec, gg, dd, (pond["e"], pond["n"]), to, lim)
@@ -288,14 +353,13 @@ def grow(surf: Surface, pond: dict, g5, path: np.ndarray, to, mode: str, lim: di
             rec, why = None, "no design fits: " + str(e).split(".")[0].lower()
         except ValueError as e:
             rec, why = None, str(e)
-        tried.append({"ring_m": r, "ha": round(float(area.sum()) * PREVIEW ** 2 / 1e4, 2), "why": why})
+        tried.append({"ring_m": r, "ha": round(float(area.sum()) * FINE ** 2 / 1e4, 2), "why": why})
         if rec is not None and not why:
             out = {k: v for k, v in st.items() if k != "_work"}
             return {"fits": True, "coords": coords, "settings": out, "stats": rec["stats"], "tried": tried,
                     "ring_m": r, "rec": rec, "grid": gg, "design": dd}
         if r >= rmax:
             break
-        area = ndimage.binary_dilation(area, structure=np.ones((3, 3))) & keep
         r += PREVIEW
     return {"fits": False, "coords": coords, "settings": {k: v for k, v in st.items() if k != "_work"},
             "tried": tried, "_st": st}
@@ -342,7 +406,7 @@ def fix(surf: Surface, pond_en, to, way: str = "suggest", mode: str = "variable"
         raise ValueError(f"This pond is inside {', '.join(k) or 'a designed section'}, so a new section can't "
                          f"go over it. " + (out.get("drain_try") + " " if out.get("drain_try") else "")
                          + "Use Suggest for a drain, or re-design that section (Drain to exit, with an exit here).")
-    sec = grow(surf, pond, g5, path, to, mode, lim, work, avoid=avoid)
+    sec = grow(surf, pond, g5, path, to, mode, lim, work, avoid=avoid, ground=ground, drains=drains)
     out.update(fits=sec["fits"], how="section", section=sec, tried=sec["tried"])
     if not sec["fits"] and mode != "plane":
         from .whynot import explain
@@ -361,7 +425,7 @@ def solve_full(surf: Surface, prev: dict, work=None, ground=None, avoid=None, dr
     pond = find_pond(g5, prev["pond"]["e"], prev["pond"]["n"])
     r0 = sec.get("ring_m", PREVIEW)
     out = grow(surf, pond, g5, np.asarray(prev["path"], float), to, prev["mode"], lim, work,
-               spacing=FINE, ring0=r0, ring_max=r0 + MORE * PREVIEW, avoid=avoid)
+               spacing=FINE, ring0=r0, ring_max=r0 + MORE * PREVIEW, avoid=avoid, ground=ground, drains=drains)
     if not out["fits"] and prev["mode"] != "plane":
         from .whynot import explain
         out["whynot"] = explain(surf, out["coords"], out["_st"])
