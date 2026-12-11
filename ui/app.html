@@ -786,6 +786,7 @@ addEventListener('mousedown', e => { if (!e.target.closest('.pop, #top [data-pop
 addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.pop.open')) { popClose(); e.stopImmediatePropagation(); } }, true);
 $('toolStop').onclick = () => {          // same as Esc for the tool that's on
   if (brushOn) setBrush(false);
+  else if (placeExit) setPlaceExit(false);
   else if (typeof pfPick !== 'undefined' && pfPick) { pfMode(null); if (PF && !PF.to) closePond(); }
   else if (drawPts) endDraw();
   draw();
@@ -994,7 +995,7 @@ addEventListener('mouseup', e => {
     const f = flowFrom(e); if (f) { endDraw(); LP = {path: f, flow: true}; loadLP(); return; }
   }
   if (drawPts) { drawPts.push(p); draw(); return; }
-  if (placeExit && sel()) { addExit(p); return; }
+  if (placeExit && sel()) { addExit(p, e.shiftKey); return; }
   if (pfPick) { pfClick(p); return; }
   const pd = pondAt(p[0], p[1]);
   if (pd) { openPond(pd, p); return; }
@@ -1055,6 +1056,7 @@ addEventListener('keydown', e => {
     e.preventDefault(); e.shiftKey ? redo() : undo(); return;
   }
   if (e.key === 'Escape' && brushOn) { setBrush(false); return; }
+  if (e.key === 'Escape' && placeExit) { setPlaceExit(false); return; }
   if (e.key === 'Escape' && PIN) { unpin(); return; }
   if (drawPts) {
     if (e.key === 'Escape') endDraw();
@@ -1396,9 +1398,17 @@ $('exList').onclick = e => {
   if (!EXITS.length) EXITS = null;
   loadDesign(settingsFromUI('drain'), true);
 };
-$('bExAuto').onclick = () => { EXITS = null; placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
-$('bExPlace').onclick = () => { placeExit = !placeExit; cv.style.cursor = placeExit ? 'crosshair' : ''; renderDesign(); };
-function addExit(p) {                   // p in map metres
+$('bExAuto').onclick = () => { EXITS = null; exitOff(); loadDesign(settingsFromUI('drain'), true); };
+// Place is one click: it places one exit and turns off. Shift-click keeps it on for another.
+function setPlaceExit(on) {
+  exitOff(); placeExit = on;
+  if (on) { cv.style.cursor = 'crosshair'; toolCard('Click the map to place an exit · shift-click for more'); }
+  renderDesign();
+}
+$('bExPlace').onclick = () => setPlaceExit(!placeExit);
+function exitOff() { if (placeExit) { placeExit = false; cv.style.cursor = ''; toolCard(null); } }
+function addExit(p, more) {             // p in map metres
+  if (!more) setPlaceExit(false);
   const [[e, n]] = toMGA([p]);
   EXITS = [...(EXFOR === selId && EXITS || []), {e: +e.toFixed(2), n: +n.toFixed(2)}]; EXFOR = selId;
   loadDesign(settingsFromUI('drain'), true);
@@ -2175,7 +2185,7 @@ const _sfui = settingsFromUI;
 // exits and the drain pick belong to one section: another section's (or a deleted one's) never carry over
 settingsFromUI = m => { const mine = EXFOR === selId;
   return {..._sfui(m), exits: mine ? EXITS : null, exit_drain: mine && $('exDrain').value || null, inflow: $('exIn').checked, shape_drain: $('exFloor').checked}; };
-$('exDrain').onchange = () => { EXFOR = selId; placeExit = false; cv.style.cursor = ''; loadDesign(settingsFromUI('drain'), true); };
+$('exDrain').onchange = () => { EXFOR = selId; exitOff(); loadDesign(settingsFromUI('drain'), true); };
 for (const id of ['bExAuto', 'bExPlace']) { const f = $(id).onclick; $(id).onclick = () => { $('exDrain').value = ''; f(); }; }
 const _renderExits = renderExits;
 renderExits = function (d) {
@@ -2664,7 +2674,7 @@ renderDrains = function () { _renderDrains7b(); loadReport(); };
 // pick, why-not and a preview never carry over from the last section.
 let pkWas = '';
 function clearPick() {
-  EXITS = null; EXFOR = null; placeExit = false; WHY = null; whyHot = null; DZ = null; queued = null; G = null;
+  EXITS = null; EXFOR = null; exitOff(); WHY = null; whyHot = null; DZ = null; queued = null; G = null;
   if (brushOn) setBrush(false);
   if (!drawPts) cv.style.cursor = '';
   $('exDrain').value = '';
