@@ -1,6 +1,7 @@
 """GRDX — native Mac window (pywebview). Run: .venv/bin/python app.py"""
 from __future__ import annotations
 
+import json
 import math
 import os
 import time
@@ -79,6 +80,8 @@ class Api:
     def _open_project(self, name):
         d = project.PROJECTS / name
         if not (d / "survey/points.csv").exists():
+            if name != "WPN":
+                raise FileNotFoundError(f"No project called {name}")
             project.create(name, project.SURVEY_DIR / "WPN Survey.path", root=project.PROJECTS)
         pts = project.load_points(d)
         self.dir, self.surf, self.secs = d, Surface(pts), Sections(d)
@@ -1430,6 +1433,119 @@ class Api:
                 "x": b64(np.asarray(x, "<f4")), "y": b64(np.asarray(y, "<f4")), "tris": b64(np.asarray(tris, "<u4")),
                 "val": b64(np.asarray(val, "<f4")), "shade": b64(np.round(np.asarray(shade) * 100).astype(np.uint8))}
 
+    # ---------- Projects: one folder each under projects/, made from a survey file ----------
+    def _pick(self, kinds, title):
+        """A macOS open dialog. kinds: suffixes like ('.path',). Returns a Path, or None if cancelled."""
+        pat = ";".join(f"*{k}" for k in kinds)
+        got = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(f"{title} ({pat})",))
+        return Path(got[0]) if got else None
+
+    def projects(self):
+        """Every project folder: name, points, sections, when last changed, and where it is on disk."""
+        out = []
+        if project.PROJECTS.exists():
+            for d in sorted(project.PROJECTS.iterdir(), key=lambda p: p.name.lower()):
+                if not (d / "survey/points.csv").exists():
+                    continue
+                meta = {}
+                try:
+                    meta = json.loads((d / "project.json").read_text())
+                except (OSError, ValueError):
+                    pass
+                ev = d / "history/events.jsonl"
+                when = (ev if ev.exists() else d / "survey/points.csv").stat().st_mtime
+                try:
+                    nsec = len(json.loads((d / "sections.geojson").read_text())["features"])
+                except (OSError, ValueError, KeyError):
+                    nsec = 0
+                out.append({"name": d.name, "points": meta.get("points"), "sections": nsec,
+                            "source": Path(meta.get("source") or "").name, "changed": datetime.fromtimestamp(when).strftime("%d %b %Y %H:%M"),
+                            "open": self.dir is not None and d.resolve() == self.dir.resolve()})
+        last = prefs.load(project.PREFS).get("last_project")
+        if not any(p["name"] == last for p in out):
+            last = out[0]["name"] if out else None
+        return {"ok": True, "projects": out, "last": last, "root": str(project.PROJECTS),
+                "dir": str(self.dir) if self.dir else None}
+
+    def _free_name(self, name):
+        name = "".join(c for c in name.strip() if c not in '/:\\').strip() or "Project"
+        n, i = name, 2
+        while (project.PROJECTS / n).exists():
+            n, i = f"{name} {i}", i + 1
+        return n
+
+    def new_project(self):
+        """Pick a survey file (.path, .ezigrade, .cdsdat) and make a project from it, named after the file."""
+        try:
+            f = self._pick(READABLE, "Survey files")
+            if not f:
+                return {"ok": True, "name": None}
+            name = self._free_name(f.stem.replace(" Survey", "").replace(" survey", ""))
+            project.create(name, f, root=project.PROJECTS)
+            return {"ok": True, "name": name}
+        except Exception as e:
+            return _err(e)
+
+    def copy_project(self, name):
+        """Copy the open project (survey, sections, history) to a new name, to try another design.
+        Exports and reports stay with the original."""
+        try:
+            if not self.dir:
+                raise RuntimeError("Open a project first")
+            import shutil
+            new = self._free_name(name or f"{self.dir.name} copy")
+            shutil.copytree(self.dir, project.PROJECTS / new, ignore=shutil.ignore_patterns("exports", "reports"))
+            self._stamp(project.PROJECTS / new, new, copied_from=self.dir.name)
+            return {"ok": True, "name": new}
+        except Exception as e:
+            return _err(e)
+
+    def rename_project(self, name):
+        try:
+            if not self.dir:
+                raise RuntimeError("Open a project first")
+            name = name.strip()
+            if name == self.dir.name:
+                return {"ok": True, "name": name}
+            new = self._free_name(name)
+            to = self.dir.rename(project.PROJECTS / new)
+            self._stamp(to, new)
+            self.dir = None
+            prefs.set_flag(project.PREFS, "last_project", new)
+            return {"ok": True, "name": new}
+        except Exception as e:
+            return _err(e)
+
+    @staticmethod
+    def _stamp(d, name, **more):
+        f = d / "project.json"
+        try:
+            meta = json.loads(f.read_text())
+        except (OSError, ValueError):
+            meta = {}
+        meta.update(name=name, **more)
+        f.write_text(json.dumps(meta, indent=2))
+
+    def reveal(self, what="project"):
+        """Show the project folder (or its exports/) in Finder."""
+        try:
+            import subprocess
+            d = self.dir if self.dir else project.PROJECTS
+            if what == "exports" and self.dir:
+                d = self.dir / "exports"
+                d.mkdir(exist_ok=True)
+            subprocess.run(["open", str(d)], check=False)
+            return {"ok": True, "path": str(d)}
+        except Exception as e:
+            return _err(e)
+
+    def import_fields_file(self):
+        """Pick any .ezigrade file and bring in its #Field outlines as sections."""
+        f = self._pick((".ezigrade",), "EziGrade files")
+        if not f:
+            return {"ok": True, "cancelled": True}
+        return self.import_fields(str(f))
+
     def sources(self):
         """The default project first, then every readable file in the survey folder."""
         out = [{"id": "project:WPN", "label": "WPN project (from .path)"}]
@@ -1445,7 +1561,9 @@ class Api:
             self._relief = None
             self._cache = {}                     # every per-event result belonged to the last job
             if kind == "project":
-                return _pack(self._open_project(name))
+                out = _pack(self._open_project(name))
+                prefs.set_flag(project.PREFS, "last_project", name)
+                return out
             self.dir = self.surf = self.secs = None
             self.pts = read_any(project.SURVEY_DIR / name)
             return _pack(self.pts)

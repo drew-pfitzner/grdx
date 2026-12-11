@@ -24,6 +24,11 @@
   .pop small { display:block; color:var(--dim); font-size:12px; margin-top:1px; }
   .pop > label { display:flex; flex-direction:column; gap:4px; padding:7px 10px; } .pop > label select { margin-top:2px; }
   #watPop { padding:12px; gap:10px; }
+  #projPop { padding:10px; gap:8px; width:340px; }
+  #pjList { display:flex; flex-direction:column; gap:2px; max-height:300px; overflow:auto; }
+  #pjList button { text-align:left; background:transparent; border:0; padding:6px 8px; border-radius:6px; }
+  #pjList button:hover { background:#262e35; } #pjList button.on b { color:#f0c050; }
+  #pjPath { word-break:break-all; cursor:pointer; } #pjPath:hover { color:var(--text); }
   #tops { position:absolute; top:var(--below, 62px); left:calc((100% - 300px) / 2); transform:translateX(-50%); display:flex; flex-direction:column;
           align-items:center; gap:6px; z-index:15; pointer-events:none; }
   #tops > .card { position:static; transform:none; pointer-events:auto; }
@@ -271,7 +276,7 @@
 <div id="msg">Loading…</div>
 
 <div class="card" id="top">
-  <b>GRDX</b><span id="srcName" class="hint"></span>
+  <b>GRDX</b><button id="bProj" data-pop="projPop" title="Open, start, copy or rename a project"><span id="srcName"></span> ▾</button>
   <button id="bDraw" title="Draw a new section: click its corners">+ Section</button>
   <button id="bDrawDrain" title="Draw a drain: click points from the inlet to the outlet">+ Drain</button>
   <button id="bFeat" data-pop="ftPop" title="Draw an area or line the designs must respect">+ Feature ▾</button>
@@ -297,11 +302,20 @@
   <button data-ft="borrow"><b>Borrow</b><small>May dig past max cut to supply dirt. No fill</small></button>
   <button data-ft="fixed"><b>Fixed</b><small>A point or line (gateway, road, bank) held at its height</small></button>
 </div>
+<div class="card pop" id="projPop">
+  <b>Projects</b>
+  <div id="pjList"></div>
+  <button id="pjNew" title="Pick a survey file (.path, .ezigrade or .cdsdat). It is only read, never changed"><b>+ New project from a survey file…</b></button>
+  <div class="wset"><input id="pjName" placeholder="Name" style="flex:1;min-width:0">
+    <button id="pjCopy" title="A copy of this project with its sections, drains and history, to try another design">Save a copy</button>
+    <button id="pjRen" title="Rename this project's folder">Rename</button></div>
+  <div class="wset"><button id="pjShow">Show in Finder</button><button id="pjExp">Open exports folder</button></div>
+  <div class="hint">Saved as you go: every change is in the project's history/. <span id="pjPath" title="Show in Finder"></span></div>
+</div>
 <div class="card pop" id="impPop">
   <label><b>Sections from EziGrade</b><small>Bring in the #Field outlines from a .ezigrade file</small>
     <select id="ezSel"></select></label>
-  <label><b>Survey</b><small>Which survey the job is on</small>
-    <select id="src"></select></label>
+  <button id="ezBrowse"><b>Sections from another .ezigrade…</b><small>Pick any EziGrade file on this Mac</small></button>
 </div>
 <div class="card pop" id="ctPop">
   <b>Contours</b>
@@ -515,6 +529,7 @@
       <button id="expAll" title="Also CSV (E, N, natural, design, cut, fill), LandXML (natural + design TINs), KML for Google Earth (cut/fill squares, outlines, drains) and GeoJSON (outlines + drains with their report)">All files</button></div>
     <div class="hint" id="expLeft"></div>
     <div class="hint" id="expHint"></div>
+    <button id="expShow" title="Open this project's exports folder in Finder">Show exports in Finder</button>
   </div>
   <div class="hint jobv" id="evCount" style="margin-top:auto"></div>
 </div>
@@ -1058,6 +1073,9 @@ $('ezSel').onchange = async () => {
       (ov.length ? ` ⚠ ${ov.map(s => `${s.name} overlaps ${ovText(s)}`).join('; ')}` : '')); }
   $('ezSel').value = '';
 };
+$('ezBrowse').onclick = async () => { popClose();
+  const r = await pywebview.api.import_fields_file(); if (r.cancelled) return;
+  if (setSecs(r)) flash(r.result.length ? `Imported ${r.result.length} section(s)` : 'Those fields are already imported'); };
 $('dName').onkeydown = async e => { if (e.key === 'Enter') { setSecs(await pywebview.api.rename_section(selId, $('dName').value)); $('dName').blur(); } };
 async function deleteSection(id) {
   const s = SECS.find(x => x.id === id); if (!s) return;
@@ -1858,12 +1876,32 @@ $('bResetPoly').onclick = () => {
 
 addEventListener('pywebviewready', async () => {
   size();
-  const sel = document.getElementById('src');
-  for (const s of await pywebview.api.sources()) sel.add(new Option(s.label, s.id));
-  const nm = () => { const o = sel.selectedOptions[0]; $('srcName').textContent = o ? o.text.replace(/ project \(from \.path\)$/, '') : ''; size(); };
-  sel.onchange = () => { popClose(); nm(); load(sel.value); };
-  nm(); load(sel.value);
+  const p = await pywebview.api.projects();
+  if (p.last) openProject(p.last); else { $('msg').textContent = 'No projects yet: Project ▾ → New project from a survey file'; $('srcName').textContent = 'No project'; }
 });
+// ---------- Projects: open, new from a survey file, copy, rename, show in Finder ----------
+let PJ = null;
+function openProject(name) { popClose(); PJ = name; $('srcName').textContent = name; size(); load('project:' + name); }
+async function renderProjects() {
+  const p = await pywebview.api.projects();
+  $('pjList').innerHTML = p.projects.map(x => `<button data-n="${esc(x.name)}" class="${x.name === PJ ? 'on' : ''}"><b>${esc(x.name)}</b>` +
+    `<small>${x.sections} section${x.sections === 1 ? '' : 's'} · ${fx(x.points || 0)} points · changed ${esc(x.changed)}${x.source ? ' · from ' + esc(x.source) : ''}</small></button>`).join('')
+    || '<div class="hint">No projects yet</div>';
+  for (const b of $('pjList').querySelectorAll('button')) b.onclick = () => { if (b.dataset.n !== PJ) openProject(b.dataset.n); else popClose(); };
+  $('pjName').value = PJ || ''; $('pjPath').textContent = p.dir || p.root;
+}
+{ const o = $('bProj').onclick; $('bProj').onclick = () => { o(); if ($('projPop').classList.contains('open')) renderProjects(); }; }
+$('pjNew').onclick = async () => { const r = await pywebview.api.new_project();
+  if (!r.ok) { flash(r.msg); return; } if (r.name) { openProject(r.name); flash(`Made project ${r.name}`); } };
+$('pjCopy').onclick = async () => { const n = $('pjName').value.trim();
+  const r = await pywebview.api.copy_project(n && n !== PJ ? n : `${PJ} copy`);
+  if (!r.ok) { flash(r.msg); return; } openProject(r.name); flash(`Saved a copy: now working in ${r.name}`); };
+$('pjRen').onclick = async () => { const n = $('pjName').value.trim(); if (!n || n === PJ) { flash('Type a new name first'); return; }
+  const r = await pywebview.api.rename_project(n);
+  if (!r.ok) { flash(r.msg); return; } openProject(r.name); flash(`Renamed to ${r.name}`); };
+$('pjShow').onclick = $('pjPath').onclick = () => { popClose(); pywebview.api.reveal('project'); };
+$('pjExp').onclick = () => { popClose(); pywebview.api.reveal('exports'); };
+$('pjName').onkeydown = e => { if (e.key === 'Enter') $('pjCopy').click(); e.stopPropagation(); };
 </script>
 <script>
 // ---------- Drains (step 6c). Draw a line inlet → outlet; profile + cross section; every saved change is one event. ----------
@@ -2529,6 +2567,7 @@ for (const [id, kind] of [['repPdf', 'pdf'], ['repCsv', 'csv']])
   $(id).onclick = async () => { flash(kind === 'pdf' ? 'Making the PDF…' : 'Saving CSV…');
     const r = await pywebview.api.report_save(kind, true, [...totOff()]); flash(r.ok ? `Saved ${r.path.split('/').slice(-2).join('/')}` : r.msg); };
 // ---------- Step 8: export ----------
+$('expShow').onclick = () => pywebview.api.reveal('exports');
 for (const [id, kinds] of [['expEzi', ['ezigrade']], ['expAll', ['ezigrade', 'csv', 'landxml', 'kml', 'geojson']]])
   $(id).onclick = async () => { flash('Exporting…');
     const r = await pywebview.api.export(kinds, CT.step || 0.25);
