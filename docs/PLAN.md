@@ -153,7 +153,7 @@ folder's `projects/` and `survey_dir.txt`.
   "New project from survey file" (the Projects menu already does this, see `615c07f`); otherwise open
   the last project. Test: run with `GRDX_HOME` set to an empty scratch folder → clean start, make a
   project from a `.path`, reopen → it comes back. WPN dev flow unchanged.
-- [ ] **R2. Works on Windows.** Replace the Mac-only bits: `subprocess ["open", …]` (`app.py` show in
+- [x] **R2. Works on Windows.** Replace the Mac-only bits: `subprocess ["open", …]` (`app.py` show in
   Finder, open export) → `os.startfile` on Windows, `open` on Mac; numba cache dir → `%LOCALAPPDATA%\GRDX\numba`
   on Windows; "Show in Finder" says "Show in Explorer" on Windows. Icon: make `packaging/icon.png`
   (commit it) and build `.ico` from it with Pillow, so Windows builds don't need AppKit (`make_icon.py`
@@ -253,3 +253,9 @@ from source → `~/Documents/GRDX` for an installed copy; projects in `<home>/pr
 real projects (no WPN baked in); WPN auto-make only if its `.path` exists. UI empty start was already there.
 Tested: empty `GRDX_HOME` → "No projects yet", new from WPN `.path`, reopen → last project back (Python + headless Chrome). WPN app unchanged.
 Files: grdx/project.py, app.py, tests/test_home.py, docs/PLAN.md.
+
+**R2 (2026-12-14).** `app._open_path` (os.startfile on Windows, `open` on Mac) for Show in Finder and the report PDF;
+numba cache in `%LOCALAPPDATA%\GRDX\numba` on Windows; dark title bar only on Mac; project names drop `*?"<>|` too.
+UI: on Windows every "Finder" → "Explorer" and ⌘ → Ctrl+ (one MutationObserver at the top of the 1st script).
+`packaging/icon.png` (1024², committed; `make_icon.py` writes it). Gotcha: Windows reads files as cp1252, so R3 builds with `-X utf8`.
+Tested: headless Chrome with an Edge user agent (Explorer/Ctrl+ shown, no errors), Mac unchanged, 100 pass. Files: app.py, ui/app.html, packaging/*.

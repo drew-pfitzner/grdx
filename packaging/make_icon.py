@@ -53,6 +53,7 @@ def main():
     for base in (16, 32, 128, 256, 512):
         draw(base, SET / f"icon_{base}x{base}.png")
         draw(base * 2, SET / f"icon_{base}x{base}@2x.png")
+    import shutil; shutil.copy(SET / "icon_512x512@2x.png", HERE / "icon.png")   # for the Windows .ico (build_release.py)
     subprocess.run(["iconutil", "-c", "icns", str(SET), "-o", str(HERE / "icon.icns")], check=True)
     print("Wrote packaging/icon.icns")
 

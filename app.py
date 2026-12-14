@@ -9,8 +9,21 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-if getattr(sys, "frozen", False):          # GRDX.app: numba's compiled cache lives outside the bundle
-    os.environ.setdefault("NUMBA_CACHE_DIR", str(Path.home() / "Library/Caches/GRDX/numba"))
+if getattr(sys, "frozen", False):          # packed app: numba's compiled cache lives outside the bundle
+    if sys.platform == "win32":
+        _cache = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "GRDX/numba"
+    else:
+        _cache = Path.home() / "Library/Caches/GRDX/numba"
+    os.environ.setdefault("NUMBA_CACHE_DIR", str(_cache))
+
+
+def _open_path(p):
+    """Open a file or folder with the system's own app (Finder / Explorer / the PDF viewer)."""
+    if sys.platform == "win32":
+        os.startfile(str(p))
+    else:
+        import subprocess
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(p)])
 
 import numpy as np
 import webview
@@ -1092,9 +1105,11 @@ class Api:
             else:
                 secs = list(self.secs.all().values())
                 report.write_report_pdf(rep, self._report_map(), secs, list(self.secs.drains().values()), path)
-            if open_it and sys.platform == "darwin":
-                import subprocess
-                subprocess.Popen(["open", str(path)])
+            if open_it:
+                try:
+                    _open_path(path)
+                except OSError:
+                    pass
             return {"ok": True, "path": str(path), "rows": len(rep["rows"])}
         except Exception as e:
             return _err(e)
@@ -1435,7 +1450,7 @@ class Api:
 
     # ---------- Projects: one folder each under projects/, made from a survey file ----------
     def _pick(self, kinds, title):
-        """A macOS open dialog. kinds: suffixes like ('.path',). Returns a Path, or None if cancelled."""
+        """An open dialog. kinds: suffixes like ('.path',). Returns a Path, or None if cancelled."""
         pat = ";".join(f"*{k}" for k in kinds)
         got = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(f"{title} ({pat})",))
         return Path(got[0]) if got else None
@@ -1468,7 +1483,7 @@ class Api:
                 "dir": str(self.dir) if self.dir else None}
 
     def _free_name(self, name):
-        name = "".join(c for c in name.strip() if c not in '/:\\').strip() or "Project"
+        name = "".join(c for c in name.strip() if c not in '/:\\*?"<>|').strip() or "Project"
         n, i = name, 2
         while (project.PROJECTS / n).exists():
             n, i = f"{name} {i}", i + 1
@@ -1527,14 +1542,13 @@ class Api:
         f.write_text(json.dumps(meta, indent=2))
 
     def reveal(self, what="project"):
-        """Show the project folder (or its exports/) in Finder."""
+        """Show the project folder (or its exports/) in Finder / Explorer."""
         try:
-            import subprocess
             d = self.dir if self.dir else project.PROJECTS
             if what == "exports" and self.dir:
                 d = self.dir / "exports"
                 d.mkdir(exist_ok=True)
-            subprocess.run(["open", str(d)], check=False)
+            _open_path(d)
             return {"ok": True, "path": str(d)}
         except Exception as e:
             return _err(e)
@@ -1623,7 +1637,8 @@ def main():
         return
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,
                                    min_size=(1000, 650), background_color="#14181c")
-    window.events.shown += _dark_titlebar
+    if sys.platform == "darwin":
+        window.events.shown += _dark_titlebar
     webview.start(debug="--debug" in sys.argv)
 
 

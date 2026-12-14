@@ -568,6 +568,22 @@
 </div>
 
 <script>
+// Windows: say Explorer and Ctrl, not Finder and ⌘, in every bit of text (static and as it changes).
+const WIN = /Windows/.test(navigator.userAgent);
+if (WIN) {
+  const winText = t => t.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/Finder/g, 'Explorer');
+  const fix = n => {
+    if (n.nodeType === 3) { if (/[⌘]|Finder/.test(n.data)) n.data = winText(n.data); return; }
+    if (n.nodeType !== 1) return;
+    if (n.title && /[⌘]|Finder/.test(n.title)) n.title = winText(n.title);
+    for (const c of n.childNodes) fix(c);
+  };
+  const go = () => { fix(document.body);
+    new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') fix(m.target);
+      else if (m.type === 'attributes') fix(m.target); else m.addedNodes.forEach(fix); } })
+      .observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title']}); };
+  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', go) : go();
+}
 // Terrain ramp: low = deep blue-green, high = sand/white. Stops are [t, r, g, b].
 const STOPS = [[0,32,70,140],[.2,40,130,170],[.4,70,170,120],[.6,190,200,90],[.8,215,150,70],[1,245,235,220]];
 function ramp(t) {
