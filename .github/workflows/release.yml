@@ -5,6 +5,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: ["release-build"]   # TEMP: registers the workflow before it is on main; remove
   workflow_dispatch:
     inputs:
       version:
@@ -53,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || 'v0.1.0' }}
         run: |
           ls -l zips
           if gh release view "$TAG" >/dev/null 2>&1; then
