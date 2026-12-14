@@ -80,7 +80,7 @@ class Api:
     def _open_project(self, name):
         d = project.PROJECTS / name
         if not (d / "survey/points.csv").exists():
-            if name != "WPN":
+            if name != "WPN" or not (project.SURVEY_DIR / "WPN Survey.path").exists():   # Drew's dev setup only
                 raise FileNotFoundError(f"No project called {name}")
             project.create(name, project.SURVEY_DIR / "WPN Survey.path", root=project.PROJECTS)
         pts = project.load_points(d)
@@ -1547,8 +1547,8 @@ class Api:
         return self.import_fields(str(f))
 
     def sources(self):
-        """The default project first, then every readable file in the survey folder."""
-        out = [{"id": "project:WPN", "label": "WPN project (from .path)"}]
+        """Every project, then every readable file in the survey folder (if there is one)."""
+        out = [{"id": f"project:{p['name']}", "label": f"{p['name']} project"} for p in self.projects()["projects"]]
         if project.SURVEY_DIR.exists():
             for f in sorted(project.SURVEY_DIR.iterdir()):
                 if f.suffix.lower() in READABLE and f.stat().st_size > 0:

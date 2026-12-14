@@ -21,15 +21,29 @@ from .readers import Points, read_any
 
 import sys
 
-# Code lives inside GRDX.app when packaged; projects/ and survey_dir.txt always live in the repo
-# folder, which build_app.sh bakes into home.txt.
-if getattr(sys, "frozen", False):
-    APP_DIR = Path(os.environ.get("GRDX_HOME") or (Path(sys._MEIPASS) / "home.txt").read_text().strip())
-else:
-    APP_DIR = Path(__file__).resolve().parent.parent
+# Where projects live (APP_DIR/projects, prefs.json beside them). First that applies:
+#   GRDX_HOME env  →  home.txt baked in by build_app.sh (Drew's build: this repo folder)
+#   →  running from source: this repo folder  →  installed copy: ~/Documents/GRDX (made on first run).
+def _home() -> Path:
+    v = os.environ.get("GRDX_HOME")
+    if v:
+        return Path(v).expanduser()
+    if getattr(sys, "frozen", False):
+        f = Path(getattr(sys, "_MEIPASS", "")) / "home.txt"
+        if f.exists() and f.read_text().strip():
+            return Path(f.read_text().strip())
+        return Path.home() / "Documents" / "GRDX"
+    return Path(__file__).resolve().parent.parent
+
+
+APP_DIR = _home()
 PROJECTS = APP_DIR / "projects"
 PREFS = PROJECTS / "prefs.json"      # presets + saved defaults, shared by every project
-# Where your own survey files live (only used by tests and the mockup script).
+try:
+    PROJECTS.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+# Where your own survey files live (Drew's dev setup only: tests, selftest, the mockup script). May not exist.
 # Set GRDX_SURVEY, or put the folder path on one line in survey_dir.txt (git-ignored).
 def _survey_dir() -> Path:
     v = os.environ.get("GRDX_SURVEY")

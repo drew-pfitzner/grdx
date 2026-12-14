@@ -146,7 +146,7 @@ Goal: anyone can download GRDX from the repo's Releases page and try it on their
 fine for now (Mac: right-click → Open the first time; Windows: SmartScreen → More info → Run anyway).
 Mac build is Apple Silicon only. **Drew's own app must keep working:** `build_app.sh` still points at this
 folder's `projects/` and `survey_dir.txt`.
-- [ ] **R1. No path baked in.** Installed copies keep projects in a per-user folder: `~/Documents/GRDX`
+- [x] **R1. No path baked in.** Installed copies keep projects in a per-user folder: `~/Documents/GRDX`
   on both Mac and Windows (create on first run). Order: `GRDX_HOME` env → `home.txt` if present (Drew's
   build) → `~/Documents/GRDX`. A missing or unset survey folder is fine (survey_dir only matters for
   Drew's dev setup). Startup must not assume WPN: with no projects, show an empty screen with
@@ -247,3 +247,9 @@ Files: ui/app.html.
 each with its saved settings (one event each; ones joined to a locked section first) with "2 of 4: S13…" and lists
 what failed. Copy test: after "Use job ratio", 3 of 4 re-solved in 8.2 s; S12 at 1.3 has no design within its limits.
 Files: ui/app.html.
+
+**R1 (2026-12-14).** `project._home()`: `GRDX_HOME` → `home.txt` in the bundle (Drew's build) → repo folder when run
+from source → `~/Documents/GRDX` for an installed copy; projects in `<home>/projects/` (made on start). `sources()` lists
+real projects (no WPN baked in); WPN auto-make only if its `.path` exists. UI empty start was already there.
+Tested: empty `GRDX_HOME` → "No projects yet", new from WPN `.path`, reopen → last project back (Python + headless Chrome). WPN app unchanged.
+Files: grdx/project.py, app.py, tests/test_home.py, docs/PLAN.md.
