@@ -141,6 +141,37 @@ is about changing it. Say in the handover note which saved designs changed and b
   state used everywhere (job list, ready list, map label): ✓ saved · ◐ preview · ↻ out of date ·
   ✕ no design fits · ○ no design, coloured the same way each time.
 
+### D. Release on GitHub for Mac and Windows (Drew, 2026-12-14)
+Goal: anyone can download GRDX from the repo's Releases page and try it on their own survey. Unsigned is
+fine for now (Mac: right-click → Open the first time; Windows: SmartScreen → More info → Run anyway).
+Mac build is Apple Silicon only. **Drew's own app must keep working:** `build_app.sh` still points at this
+folder's `projects/` and `survey_dir.txt`.
+- [ ] **R1. No path baked in.** Installed copies keep projects in a per-user folder: `~/Documents/GRDX`
+  on both Mac and Windows (create on first run). Order: `GRDX_HOME` env → `home.txt` if present (Drew's
+  build) → `~/Documents/GRDX`. A missing or unset survey folder is fine (survey_dir only matters for
+  Drew's dev setup). Startup must not assume WPN: with no projects, show an empty screen with
+  "New project from survey file" (the Projects menu already does this, see `615c07f`); otherwise open
+  the last project. Test: run with `GRDX_HOME` set to an empty scratch folder → clean start, make a
+  project from a `.path`, reopen → it comes back. WPN dev flow unchanged.
+- [ ] **R2. Works on Windows.** Replace the Mac-only bits: `subprocess ["open", …]` (`app.py` show in
+  Finder, open export) → `os.startfile` on Windows, `open` on Mac; numba cache dir → `%LOCALAPPDATA%\GRDX\numba`
+  on Windows; "Show in Finder" says "Show in Explorer" on Windows. Icon: make `packaging/icon.png`
+  (commit it) and build `.ico` from it with Pillow, so Windows builds don't need AppKit (`make_icon.py`
+  stays Mac-only for the `.icns`). Grep for any other `darwin`/`AppKit`/`~/Library` and POSIX-only paths.
+  Test what you can on Mac (`selftest`, pytest); the real Windows run is in R4.
+- [ ] **R3. Release build on GitHub.** `packaging/build_release.py` (one PyInstaller call that works on
+  both OSes; same `--collect-*` flags as `build_app.sh`, no `home.txt`, no install to ~/Applications).
+  `.github/workflows/release.yml`: on a tag `v*` (and manual run), jobs on `macos-14` and `windows-latest`,
+  Python 3.12, `pip install -r requirements.txt pyinstaller pillow`, build, run `GRDX selftest` (make it
+  work without any survey data), zip (`GRDX-mac.zip` via `ditto -c -k --keepParent`, `GRDX-windows.zip`),
+  attach to a **draft** release. README: Download / install (incl. the unsigned warnings), first steps,
+  "not affiliated with EziGrade". Check nothing private goes in (no `projects/`, `history/`,
+  `survey_dir.txt`, `home.txt`, `docs/mockup/wpn.json`). Test: push a branch, run the workflow manually,
+  both jobs green, download the Mac zip and open it on a clean folder.
+- [ ] **R4. Drew test on Windows.** Drew (or a friend) downloads the Windows zip, makes a project from a
+  `.path`, solves a section, exports `.ezigrade`, checks the screen draws right (Edge, not Safari).
+  Fix what comes up. Then tag `v0.1.0` and publish the draft release.
+
 ## Open
 - **Drew test:** load an `.ezigrade` from GRDX onto the tractor controller (from plan 1, step 8). Do it
   with the blend test in step F5.
