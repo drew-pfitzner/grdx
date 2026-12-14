@@ -159,7 +159,7 @@ folder's `projects/` and `survey_dir.txt`.
   (commit it) and build `.ico` from it with Pillow, so Windows builds don't need AppKit (`make_icon.py`
   stays Mac-only for the `.icns`). Grep for any other `darwin`/`AppKit`/`~/Library` and POSIX-only paths.
   Test what you can on Mac (`selftest`, pytest); the real Windows run is in R4.
-- [ ] **R3. Release build on GitHub.** `packaging/build_release.py` (one PyInstaller call that works on
+- [x] **R3. Release build on GitHub.** `packaging/build_release.py` (one PyInstaller call that works on
   both OSes; same `--collect-*` flags as `build_app.sh`, no `home.txt`, no install to ~/Applications).
   `.github/workflows/release.yml`: on a tag `v*` (and manual run), jobs on `macos-14` and `windows-latest`,
   Python 3.12, `pip install -r requirements.txt pyinstaller pillow`, build, run `GRDX selftest` (make it
@@ -259,3 +259,8 @@ numba cache in `%LOCALAPPDATA%\GRDX\numba` on Windows; dark title bar only on Ma
 UI: on Windows every "Finder" → "Explorer" and ⌘ → Ctrl+ (one MutationObserver at the top of the 1st script).
 `packaging/icon.png` (1024², committed; `make_icon.py` writes it). Gotcha: Windows reads files as cp1252, so R3 builds with `-X utf8`.
 Tested: headless Chrome with an Edge user agent (Explorer/Ctrl+ shown, no errors), Mac unchanged, 100 pass. Files: app.py, ui/app.html, packaging/*.
+
+**R3 (2026-12-14).** `packaging/build_release.py` = build (as build_app.sh, no home.txt, `-X utf8`, .ico from icon.png) → selftest in an empty home → zip. `selftest [log]` uses WPN, else the first project, else a made-up paddock (LP solve + .ezigrade export); exit 1 on any fail. Windowed .exe logs to `%LOCALAPPDATA%\GRDX\grdx.log`.
+`release.yml`: macos-latest (macos-14 runners are retired) + windows-latest, Py 3.12, both green (run 49204595202); draft `v0.1.0` has both zips, no tag made. Mac zip downloaded and run on a clean folder: OK.
+Gotcha: a manual run needs the workflow on main; it was registered with a one-off branch trigger (since removed), so `gh workflow run release.yml --ref release-build` works now. Branch `release-build` pushed; main not pushed.
+Files: packaging/build_release.py, .github/workflows/release.yml, app.py, build_app.sh, README.md, docs/PLAN.md.
