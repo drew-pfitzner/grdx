@@ -1,0 +1,67 @@
+# Build GRDX for Mac (Apple Silicon) and Windows, test each build, and attach the zips to a DRAFT release.
+# Runs on a tag v* or by hand (Actions → Release → Run workflow). Publishing the draft is done by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release name / tag for the draft (the tag is only made when you publish it)"
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            zip: GRDX-mac.zip
+          - os: windows-latest
+            zip: GRDX-windows.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -r requirements.txt pyinstaller pillow
+      - name: Build, selftest, zip
+        run: python packaging/build_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.zip }}
+          path: dist/${{ matrix.zip }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: zips
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          ls -l zips
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != "true" ]; then
+              echo "$TAG is already published; not touching it"; exit 1
+            fi
+            gh release upload "$TAG" zips/*.zip --clobber
+          else
+            gh release create "$TAG" zips/*.zip --draft --title "GRDX $TAG" --target "$GITHUB_SHA" \
+              --notes "Download GRDX-mac.zip (Apple Silicon) or GRDX-windows.zip. See the README for first-run steps."
+          fi

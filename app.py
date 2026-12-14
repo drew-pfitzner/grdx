@@ -1608,33 +1608,100 @@ def _dark_titlebar():
         print("title bar:", e)
 
 
-def main():
-    if sys.argv[1:] == ["selftest"]:
-        api = Api()
-        for s in api.sources():
-            r = api.load(s["id"])
-            print(s["label"], r["summary"]["count"] if r["ok"] else r["msg"])
-        # the parts the .app could lose when packed: numba (water), HiGHS (LP), the step 9 calls
-        import time
-        api.load("project:WPN")
+def _test_project():
+    """A made-up 400 x 300 m paddock (gentle fall, a low line) in a temp folder, for selftest when
+    there's no survey here (a fresh install, the release build on GitHub)."""
+    import tempfile
+    root = Path(tempfile.mkdtemp(prefix="grdx-selftest-"))
+    project.PROJECTS, project.PREFS = root, root / "prefs.json"
+    d = root / "Test"
+    for sub in project.SUBDIRS:
+        (d / sub).mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(1)
+    e, n = np.meshgrid(np.arange(0, 400, 6.0), np.arange(0, 300, 6.0))
+    e, n = e.ravel() + 500000 + rng.normal(0, 1, e.size), n.ravel() + 6000000 + rng.normal(0, 1, e.size)
+    z = 100 - 0.002 * (e - 500000) - 0.001 * (n - 6000000) - 0.3 * np.exp(-((n - 6000150) / 30) ** 2) + rng.normal(0, 0.02, e.size)
+    run = ((n - 6000000) // 6).astype(int)
+    np.savetxt(d / "survey/points.csv", np.column_stack([e, n, z, run]), fmt=["%.3f", "%.3f", "%.3f", "%d"],
+               delimiter=",", header="E,N,Z,run", comments="")
+    (d / "sections.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": []}))
+    (d / "project.json").write_text(json.dumps({"name": "Test", "points": int(e.size)}))
+    return "Test"
+
+
+def selftest(logfile=None):
+    """Load a project and run the parts a packed app could lose (numba, HiGHS, shapely, the LP, export).
+    Uses the first project here, or a made-up one if there is none. Exit code 0 = all fine."""
+    out = open(logfile, "w", encoding="utf-8") if logfile else None
+    bad = []
+
+    def say(*a):
+        line = " ".join(str(x) for x in a)
+        if sys.stdout:
+            print(line, flush=True)
+        if out:
+            out.write(line + "\n"); out.flush()
+
+    def check(name, fn):
         t = time.perf_counter()
-        w = api.water("survey", 20.0)
-        print("water (numba)", w["ok"] if w["ok"] else w["msg"], f"{time.perf_counter() - t:.1f} s")
-        from grdx import lpgrid
-        from scipy.optimize import linprog
-        lp = linprog([1, 1], A_ub=[[-1, -2]], b_ub=[-2], method="highs")
-        print("HiGHS", lp.status == 0 and round(lp.fun, 3), lpgrid.__name__, __import__("highspy").__name__)
-        s = api.pts.summary()
-        f = api.sat_frame(s["e_min"], s["n_min"], s["e_max"], s["n_max"], [s["e_min"], s["n_min"]])
-        p = api.profile([[s["e_min"] + 100, s["n_min"] + 100], [s["e_max"] - 100, s["n_max"] - 100]])
-        print("satellite fit", f.get("resid_m"), "m · profile", p.get("length"), "m · prefs", sorted(api.prefs()))
-        t = time.perf_counter(); rl = api.relief()
-        print("surface", rl["ok"] and f'{rl["triangles"]:,} triangles', f"{time.perf_counter() - t:.1f} s")
-        t = time.perf_counter(); rn = api.rain(None, {"mm_h": 25, "hours": 1, "loss_mm_h": 5, "on": "natural"})
-        print("rain (numba, parallel)", rn["ok"] and f'{rn["nframes"]} frames, runs off {rn["summary"]["off_pct"]} %' or rn["msg"],
-              f"{time.perf_counter() - t:.1f} s")
-        print("projects at", project.PROJECTS)
-        return
+        try:
+            r = fn()
+            ok = not (isinstance(r, dict) and r.get("ok") is False)
+            say(name, "ok" if ok else "FAILED", r if not isinstance(r, dict) else (r.get("msg") or ""),
+                f"{time.perf_counter() - t:.1f} s")
+        except Exception as e:
+            ok = False
+            say(name, "FAILED", f"{type(e).__name__}: {e}")
+        if not ok:
+            bad.append(name)
+
+    say("GRDX selftest ·", sys.platform, "· python", sys.version.split()[0], "· utf8 mode", sys.flags.utf8_mode)
+    api = Api()
+    for s in api.sources():
+        r = api.load(s["id"])
+        say(s["label"], r["summary"]["count"] if r["ok"] else r["msg"])
+    have = api.projects()["projects"]
+    name = "WPN" if any(p["name"] == "WPN" for p in have) else (have[0]["name"] if have else _test_project())
+    check(f"open {name}", lambda: api.load("project:" + name))
+    if api.pts is None:
+        say("FAILED: no project"); return 1
+    check("water (numba)", lambda: api.water("survey", 20.0))
+    from grdx import lpgrid
+    from scipy.optimize import linprog
+    check("HiGHS", lambda: linprog([1, 1], A_ub=[[-1, -2]], b_ub=[-2], method="highs").status == 0 and lpgrid.__name__
+          and __import__("highspy").__name__)
+    sm = api.pts.summary()
+    check("satellite fit", lambda: api.sat_frame(sm["e_min"], sm["n_min"], sm["e_max"], sm["n_max"], [sm["e_min"], sm["n_min"]]))
+    check("profile", lambda: api.profile([[sm["e_min"] + 50, sm["n_min"] + 50], [sm["e_max"] - 50, sm["n_max"] - 50]]))
+    check("prefs", lambda: sorted(api.prefs()))
+    check("surface", api.relief)
+    check("rain (numba, parallel)", lambda: api.rain(None, {"mm_h": 25, "hours": 1, "loss_mm_h": 5, "on": "natural"}))
+    if name == "Test":                  # the made-up paddock: a section, a design (the LP), shapely, an export
+        e0, n0 = sm["e_min"] + 20, sm["n_min"] + 20
+        check("add section", lambda: api.add_section([[e0, n0], [e0 + 300, n0], [e0 + 300, n0 + 220], [e0, n0 + 220]], "S1"))
+        sid = next(iter(api.secs.all()), None)
+        check("design best fit", lambda: api.design(sid, {"method": "bestfit"}, commit=False))
+        check("design Variable (LP, save)", lambda: api.design(sid, {"method": "lp"}, commit=True))
+        check("sections + overlaps", api.sections)
+        check("export .ezigrade", lambda: next(iter((api.dir / "exports").glob("*.ezigrade"))).stat().st_size > 1000
+              if api.export(("ezigrade",))["ok"] else api.export(("ezigrade",)))
+    say("projects at", project.PROJECTS)
+    say("ALL OK" if not bad else f"FAILED: {', '.join(bad)}")
+    if out:
+        out.close()
+    return 1 if bad else 0
+
+
+def main():
+    if sys.argv[1:2] == ["selftest"]:
+        sys.exit(selftest(sys.argv[2] if len(sys.argv) > 2 else None))
+    if getattr(sys, "frozen", False) and sys.stdout is None:   # Windows app has no console: keep a log
+        try:
+            log = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "GRDX" / "grdx.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)
+        except OSError:
+            pass
     window = webview.create_window("GRDX", url=UI.as_uri(), js_api=Api(), width=1400, height=900,
                                    min_size=(1000, 650), background_color="#14181c")
     if sys.platform == "darwin":

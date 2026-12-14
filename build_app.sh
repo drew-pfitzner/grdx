@@ -18,7 +18,7 @@ print -r -- "$HERE" > packaging/home.txt
   --osx-bundle-identifier com.drewpfitzner.grdx \
   --add-data "$HERE/ui:ui" --add-data "$HERE/packaging/home.txt:." \
   --collect-submodules grdx --collect-all highspy --collect-all shapely --collect-submodules numba \
-  --hidden-import olefile \
+  --hidden-import olefile --python-option "X utf8" \
   --add-data "$HERE/grdx:grdx" \
   --distpath build/dist --workpath build/work --specpath build \
   app.py
